@@ -1,6 +1,10 @@
-# torp 1.14.1
+# torp 1.14.2
 
 * The nightly data release (`data-raw/01-data/daily_release.R`) now also publishes next season's club lists to `player_details-data` (`player_details_<season + 1>.parquet`) whenever the AFL API has them, every night and in the off-season too (same shape as the next-season fixture step). Before, player details were written only for `get_afl_season()` and only on a night that was not skipped, so `player_details_2027.parquet` would first have appeared when round 1 lineups went up, days before fplverse's round 1 forecast. It uploads only when the lists differ from the published file (player, club, jumper, position), never publishes a partial list (fewer than 18 clubs), logs a season the API lacks, and reports a failed upload as `next_season_player_details`. Note: before the AFL sets up the new lists its squads endpoint returns last season's squads under the new season id (2027 on 2026-11-27: the same 812 players on the same clubs as 2026), so the first file is a copy of the old lists and is replaced as the AFL changes them. Package code is unchanged.
+
+# torp 1.14.1
+
+* The ratings pipeline (`data-raw/03-ratings/run_ratings_pipeline.R`, Stage 7) no longer rebuilds and re-uploads AFLW PSR on every men's run when nothing can have changed. New internal `.aflw_psr_gate()` skips it only when every AFLW season's file on `aflw_psr-data` was uploaded at least 3 days after the last concluded AFLW match and is under 30 days old; anything it cannot read rebuilds as before, and `TORP_FORCE_AFLW_PSR=true` rebuilds regardless (use it after retraining the AFLW coefficients). The log prints `Stage 7 AFLW PSR gate: SKIP|RUN` with the reason. Saves about 2 minutes a run (121 s and 128 s measured on two November 2026 runs). Published numbers are unchanged.
 
 # torp 1.14.0
 
