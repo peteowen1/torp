@@ -75,6 +75,13 @@ ft[, `:=`(r  = sr_cond_tog_rating,
           l1 = fifelse(games_before == 0L | is.na(tog_last1), sr_cond_tog_rating, tog_last1),
           l3 = fifelse(games_before == 0L | !is.finite(tog_last3_mean), sr_cond_tog_rating, tog_last3_mean))]
 stopifnot(!anyNA(ft$l1), !anyNA(ft$l3))
+# Sub-rule era (AFL rules): medical-only sub 2021-2022 (came on in 39-55% of
+# team-matches), tactical sub 2023-2025 (~98%), no sub from 2026 (23 named, 5 on
+# the interchange). Bench exits rose from 2.4-3.4% to 4.4-5.6% across the switch,
+# so the arm "subera" lets the exit chance, the TOG level and the sub's own TOG
+# differ by era. An era with no training rows yet (2023 round 1, 2026 round 1)
+# takes the latest era in training, and the row is flagged era_fallback.
+ft[, era := fcase(season <= 2022L, "medical", season <= 2025L, "tactical", default = "none")]
 ft[, slot_sub := named_pos_group]
 ft[, slot_nosub := fifelse(named_pos_group == "SUB", "BENCH", named_pos_group)]
 
@@ -101,8 +108,15 @@ tn_cdf <- function(x, mu, s, a, b) {  # x vector (grid), scalars mu/s
 }
 
 # One fit + predict for one arm ----
-fit_predict <- function(train, test, slot_col, with_sub) {
+fit_predict <- function(train, test, slot_col, with_sub, use_era = FALSE) {
   train <- copy(train); test <- copy(test)
+  eras_tr <- unique(train$era)
+  latest_era <- train$era[which.max(train$match_date)]
+  test[, era_fallback := !era %in% eras_tr]
+  test[era_fallback == TRUE, era := latest_era]
+  multi_era <- use_era && length(eras_tr) >= 2
+  train[, era := factor(era)]; test[, era := factor(era, levels = levels(train$era))]
+  stopifnot(!anyNA(test$era))
   train[, slot := factor(get(slot_col))]; test[, slot := factor(get(slot_col), levels = levels(train$slot))]
   stopifnot(!anyNA(test$slot))
   is_s_tr <- if (with_sub) train$slot == "SUB" else rep(FALSE, nrow(train))
@@ -114,25 +128,34 @@ fit_predict <- function(train, test, slot_col, with_sub) {
   te[, slot := factor(as.character(slot), levels = levels(tr$slot))]
   stopifnot(!anyNA(te$slot))
 
-  g_exit <- glm(exit ~ slot + hist_band, family = binomial(), data = tr)
-  m_norm <- lm(tog ~ slot + hist_band + r + l1 + l3, data = tr[exit == 0L])
+  f_exit <- if (multi_era) exit ~ slot * era + hist_band else exit ~ slot + hist_band
+  f_norm <- if (multi_era) tog ~ slot * era + hist_band + r + l1 + l3 else tog ~ slot + hist_band + r + l1 + l3
+  g_exit <- glm(f_exit, family = binomial(), data = tr)
+  m_norm <- lm(f_norm, data = tr[exit == 0L])
   tn_rows <- tr[exit == 0L]
   tn_rows[, resid := tog - predict(m_norm, tn_rows)]
   sd_slot <- tn_rows[, .(sd_n = sd(resid)), by = slot]
-  ex <- tr[exit == 1L, .(mu = mean(tog), s = sd(tog))]
+  era_of <- function(dt) if (use_era) as.character(dt$era) else rep("all", nrow(dt))
+  tr[, era_k := era_of(tr)]; te[, era_k := era_of(te)]
+  ex <- tr[exit == 1L, .(mu = mean(tog), s = sd(tog)), by = era_k]
+  stopifnot(all(te$era_k %in% ex$era_k))
 
   out <- data.table(row_id = te$row_id,
                     p_exit = as.numeric(predict(g_exit, te, type = "response")),
-                    mu_exit = ex$mu, sd_exit = ex$s,
+                    mu_exit = ex$mu[match(te$era_k, ex$era_k)], sd_exit = ex$s[match(te$era_k, ex$era_k)],
                     mu_norm = as.numeric(predict(m_norm, te)))
   out[, sd_norm := sd_slot$sd_n[match(as.character(te$slot), as.character(sd_slot$slot))]]
   out[, `:=`(lo_norm = EXIT_T, hi_norm = 1)]
   if (with_sub && any(is_s_te)) {
-    sb <- train[is_s_tr, .(mu = mean(tog), s = sd(tog))]
-    out <- rbind(out, data.table(row_id = test$row_id[is_s_te], p_exit = 0, mu_exit = NA_real_, sd_exit = NA_real_,
-                                 mu_norm = sb$mu, sd_norm = sb$s, lo_norm = 0, hi_norm = 1))
+    trs <- train[is_s_tr]; tes <- test[is_s_te]
+    sb <- trs[, .(mu = mean(tog), s = sd(tog)), by = .(era_k = era_of(trs))]
+    k <- match(era_of(tes), sb$era_k)
+    stopifnot(!anyNA(k))
+    out <- rbind(out, data.table(row_id = tes$row_id, p_exit = 0, mu_exit = NA_real_, sd_exit = NA_real_,
+                                 mu_norm = sb$mu[k], sd_norm = sb$s[k], lo_norm = 0, hi_norm = 1))
   }
   stopifnot(nrow(out) == nrow(test), !anyNA(out[, .(p_exit, mu_norm, sd_norm)]))
+  out[, era_fallback := test$era_fallback[match(row_id, test$row_id)]]
   out
 }
 
@@ -148,10 +171,13 @@ for (i in seq_along(refs)) {
   stopifnot(nrow(train) > 5000, all(train$match_date < min(test$match_date)))
   pa <- fit_predict(train, test, "slot_sub", TRUE)
   pb <- fit_predict(train, test, "slot_nosub", FALSE)
+  pc <- fit_predict(train, test, "slot_sub", TRUE, use_era = TRUE)
   sd_r <- sd(train$tog - train$r)
   setnames(pa, setdiff(names(pa), "row_id"), paste0("sub_", setdiff(names(pa), "row_id")))
   setnames(pb, setdiff(names(pb), "row_id"), paste0("nosub_", setdiff(names(pb), "row_id")))
-  preds[[i]] <- merge(merge(pa, pb, by = "row_id"), data.table(row_id = test$row_id, rating_sd = sd_r), by = "row_id")
+  setnames(pc, setdiff(names(pc), "row_id"), paste0("subera_", setdiff(names(pc), "row_id")))
+  pa[, sub_era_fallback := NULL]; pb[, nosub_era_fallback := NULL]
+  preds[[i]] <- merge(merge(merge(pa, pb, by = "row_id"), pc, by = "row_id"), data.table(row_id = test$row_id, rating_sd = sd_r), by = "row_id")
   preds[[i]][, n_train := nrow(train)]
 }
 pr <- rbindlist(preds)
@@ -185,7 +211,7 @@ mix_stats <- function(dt, arm) {
 }
 sc <- res[t3_source == "walk_forward"]
 say("scoring ", nrow(sc), " walk-forward rows")
-for (arm in c("sub", "nosub")) {
+for (arm in c("sub", "nosub", "subera")) {
   ms <- mix_stats(sc, arm)
   sc[, (paste0(arm, "_mean")) := ms$mean]; sc[, (paste0(arm, "_crps")) := ms$crps]
 }
@@ -197,20 +223,22 @@ sc[, rating_crps := vapply(seq_len(.N), function(k) {
   Fr <- pnorm(GRID, r[k], rating_sd[k]); Fr[length(GRID)] <- 1
   sum((Fr - (GRID >= tog[k]))^2) * diff(GRID)[1]
 }, numeric(1))]
-stopifnot(!anyNA(sc[, .(sub_mean, nosub_mean, rating_mean, sub_crps, nosub_crps, rating_crps)]))
-res <- merge(res, sc[, .(row_id, sub_mean, nosub_mean, rating_mean)], by = "row_id", all.x = TRUE)
+stopifnot(!anyNA(sc[, .(sub_mean, nosub_mean, subera_mean, rating_mean, sub_crps, nosub_crps, subera_crps, rating_crps)]))
+say("subera rows on the era fallback: ", sc[subera_era_fallback == TRUE, .N], " (", paste(sc[subera_era_fallback == TRUE, .N, by = season][, paste0(season, ": ", N)], collapse = ", "), ")")
+res <- merge(res, sc[, .(row_id, sub_mean, nosub_mean, subera_mean, rating_mean)], by = "row_id", all.x = TRUE)
 # One expected-TOG column on every row for T4 (2021: the rating, flagged by t3_source)
 res[, `:=`(exp_tog_sub = fifelse(t3_source == "rating_fallback", pmin(pmax(r, 0), 1), sub_mean),
-           exp_tog_nosub = fifelse(t3_source == "rating_fallback", pmin(pmax(r, 0), 1), nosub_mean))]
-stopifnot(!anyNA(res$exp_tog_sub), !anyNA(res$exp_tog_nosub))
+           exp_tog_nosub = fifelse(t3_source == "rating_fallback", pmin(pmax(r, 0), 1), nosub_mean),
+           exp_tog_subera = fifelse(t3_source == "rating_fallback", pmin(pmax(r, 0), 1), subera_mean))]
+stopifnot(!anyNA(res$exp_tog_sub), !anyNA(res$exp_tog_nosub), !anyNA(res$exp_tog_subera))
 
 # Scores: MAE of the mean and CRPS (both lower is better), with n ----
 sc[, sub_row := fifelse(named_pos_group == "SUB", "sub", "not sub")]
 score_by <- function(by) {
   sc[, .(n = .N,
          mae_rating = mean(abs(rating_mean - tog)), mae_sub = mean(abs(sub_mean - tog)),
-         mae_nosub = mean(abs(nosub_mean - tog)),
-         crps_rating = mean(rating_crps), crps_sub = mean(sub_crps), crps_nosub = mean(nosub_crps)),
+         mae_nosub = mean(abs(nosub_mean - tog)), mae_subera = mean(abs(subera_mean - tog)),
+         crps_rating = mean(rating_crps), crps_sub = mean(sub_crps), crps_nosub = mean(nosub_crps), crps_subera = mean(subera_crps)),
      by = by]
 }
 scores <- rbind(score_by("season")[, cut := "all"],
@@ -228,11 +256,19 @@ boot_diff <- function(dt, col) {
   c(est = sum(per_match$d) / sum(per_match$n), quantile(b, c(0.025, 0.975)))
 }
 s25 <- sc[season == 2025L]
-for (arm in c("sub", "nosub")) for (grp in c("all", "not sub")) {
+for (arm in c("sub", "nosub", "subera")) for (grp in c("all", "not sub")) {
   dd <- if (grp == "all") s25 else s25[sub_row == "not sub"]
   bd <- boot_diff(dd, paste0(arm, "_crps"))
   say(sprintf("2025 CRPS, arm %s minus rating, %s rows (n %d): %+.5f [%+.5f, %+.5f]",
               arm, grp, nrow(dd), bd[1], bd[2], bd[3]))
+}
+
+for (grp in c("all", "not sub")) {
+  dd <- if (grp == "all") s25 else s25[sub_row == "not sub"]
+  per_match <- dd[, .(d = sum(subera_crps - sub_crps), n = .N), by = match_id]
+  b <- replicate(2000, { k <- sample.int(nrow(per_match), replace = TRUE); sum(per_match$d[k]) / sum(per_match$n[k]) })
+  say(sprintf("2025 CRPS, arm subera minus arm sub, %s rows (n %d): %+.5f [%+.5f, %+.5f]", grp, nrow(dd),
+              sum(per_match$d) / sum(per_match$n), quantile(b, 0.025), quantile(b, 0.975)))
 }
 
 # Calibration: predicted mean vs actual by slot, history and predicted TOG band ----
@@ -241,7 +277,8 @@ cal_by <- function(cut_name, lev) {
   s25[, level := as.character(lev)]
   s25[, .(n = .N, actual = mean(tog), rating = mean(rating_mean), sub = mean(sub_mean), nosub = mean(nosub_mean),
           actual_exit = mean(tog < EXIT_T), actual_exit_not_sub = mean(tog[named_pos_group != "SUB"] < EXIT_T),
-          n_exit_not_sub = sum(tog[named_pos_group != "SUB"] < EXIT_T), sub_p_exit = mean(sub_p_exit[named_pos_group != "SUB"]), nosub_p_exit = mean(nosub_p_exit)),
+          n_exit_not_sub = sum(tog[named_pos_group != "SUB"] < EXIT_T), sub_p_exit = mean(sub_p_exit[named_pos_group != "SUB"]), nosub_p_exit = mean(nosub_p_exit), subera_p_exit = mean(subera_p_exit[named_pos_group != "SUB"]),
+          subera = mean(subera_mean)),
       by = level][, cut := cut_name][order(level)]
 }
 cal <- rbind(cal_by("slot", s25$named_pos_group), cal_by("history", s25$hist_band),
