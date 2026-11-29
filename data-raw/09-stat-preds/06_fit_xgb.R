@@ -175,7 +175,7 @@ stopifnot(identical(pj$features, feat))
 refs <- sort(unique(ft$sr_ref_date[ft$season %in% 2023:2025]))
 preds <- list()
 for (cand in c("rating", "scratch")) {
-  chosen <- as.data.table(pj$chosen); ch <- chosen[chosen$cand == cand]
+  chosen <- as.data.frame(pj$chosen); ch <- chosen[chosen[["cand"]] == cand, , drop = FALSE]
   stopifnot(nrow(ch) == 1L)
   p <- c(pj$base, list(max_depth = ch$max_depth, min_child_weight = ch$min_child_weight))
   pool <- data.table(y = numeric(0), mu = numeric(0))
