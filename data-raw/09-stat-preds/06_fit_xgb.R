@@ -14,7 +14,7 @@
 #   --score <stat>    walk forward 2023-2025 at the frozen settings, score 2025 against baselines 1, 2, 2b
 # Tie rule, fixed before any fold was scored: lowest mean fold RPS; any setting within 0.1% of the best
 # counts as tied, and ties go to the shallower tree, then the larger min_child_weight.
-# Refit cadence (charter section 2): a per-round refit costs ~20 s a fit, about 11 h for the 12 stats over
+# Refit cadence (charter section 2): a per-round refit costs ~9.5 s a fit at eta 0.1, about 5 h for the 12 stats over
 # 2023-2025 at both candidates, over the charter's 2 h, so both candidates refit every REFIT_EVERY = 4 rounds
 # and the rounds between use the latest fit (trained on rows before its own fit date).
 # Early stopping picks the tree count on the last 4 training rounds; the model is then refit on every
@@ -70,17 +70,27 @@ say("features: ", length(feat), "; highest |cor| with ", stat, ": ",
     paste(sprintf("%s %.3f", names(sort(cors, decreasing = TRUE))[1:5], sort(cors, decreasing = TRUE)[1:5]), collapse = ", "))
 stopifnot(!any(same), max(cors, na.rm = TRUE) < 0.98)
 
+# Training-row rule (30 Nov): the table and the stat ratings both start in 2021, so a 2021 row with few
+# "earlier games" is usually an established player seen for the first time (673 rows with none, averaging
+# 14.5 disposals against 9.6 for real debutants in 2022-2025). Training rows must be from 2022 on or have
+# at least 5 earlier games. Scored rows are never filtered.
 ft[, row_i := .I]
+ft[, train_ok := season >= 2022L | games_before >= 5L]
 refs_all <- sort(unique(ft$sr_ref_date))
 
 dm <- function(idx, cand) xgb.DMatrix(X_all[idx, , drop = FALSE], label = ft$y[idx],
                                       base_margin = ft[[paste0("bm_", cand)]][idx], nthread = NTHREAD)
 
 nb_size_ml <- function(y, mu) exp(optimize(function(ls) -sum(dnbinom(y, size = exp(ls), mu = mu, log = TRUE)), c(-3, 9))$minimum)
-rps_nb <- function(y, mu, size) {
+rps_nb <- function(y, mu, size, chunk = 2000L) {
+  size <- rep(size, length.out = length(y))
+  if (length(y) > chunk) {
+    g <- ceiling(seq_along(y) / chunk)
+    return(unlist(lapply(split(seq_along(y), g), function(k) rps_nb(y[k], mu[k], size[k], chunk))))
+  }
   K <- max(qnbinom(1 - 1e-7, size = size, mu = mu), y) + 1L
   ks <- 0:K; n <- length(y)
-  cdf <- matrix(pnbinom(rep(ks, each = n), size = rep(size, length.out = n * (K + 1)), mu = rep(mu, K + 1)), n)
+  cdf <- matrix(pnbinom(rep(ks, each = n), size = rep(size, K + 1), mu = rep(mu, K + 1)), n)
   cdf[, K + 1] <- 1
   rowSums((cdf - outer(y, ks, "<=") * 1)^2)
 }
@@ -141,7 +151,7 @@ if (mode == "--tune") {
   for (cand in c("rating", "scratch")) for (g in seq_len(nrow(GRID))) {
     p <- c(BASE_P, as.list(GRID[g]))
     sc <- rbindlist(lapply(fold_refs, function(r) {
-      f <- fit_one(which(ft$match_date < r), cand, p)
+      f <- fit_one(which(ft$match_date < r & ft$train_ok), cand, p)
       te <- which(ft$sr_ref_date == r)
       mu <- predict(f$model, dm(te, cand))
       size <- nb_size_ml(f$val$y, f$val$mu)
@@ -178,18 +188,25 @@ for (cand in c("rating", "scratch")) {
   chosen <- as.data.frame(pj$chosen); ch <- chosen[chosen[["cand"]] == cand, , drop = FALSE]
   stopifnot(nrow(ch) == 1L)
   p <- c(pj$base, list(max_depth = ch$max_depth, min_child_weight = ch$min_child_weight))
-  pool <- data.table(y = numeric(0), mu = numeric(0))
+  pool <- data.table(y = numeric(0), mu = numeric(0), pos = character(0))
+  MIN_POS_N <- 300L  # a position gets its own NB size once its out-of-sample pool has this many rows
   t0 <- Sys.time()
   f <- NULL
   for (i in seq_along(refs)) {
     r <- refs[i]
-    if ((i - 1L) %% REFIT_EVERY == 0L) { f <- fit_one(which(ft$match_date < r), cand, p); fit_date <- r }
+    if ((i - 1L) %% REFIT_EVERY == 0L) { f <- fit_one(which(ft$match_date < r & ft$train_ok), cand, p); fit_date <- r }
     te <- which(ft$sr_ref_date == r)
     stopifnot(max(ft$match_date[ft$match_date < fit_date]) < min(ft$match_date[te]))
     mu <- predict(f$model, dm(te, cand))
-    size <- nb_size_ml(c(pool$y, f$val$y), c(pool$mu, f$val$mu))
-    preds[[length(preds) + 1]] <- data.table(row_i = te, cand = cand, mu = mu, size = size, trees = f$best, fit_date = fit_date)
-    pool <- rbind(pool, data.table(y = ft$y[te], mu = mu))  # scored rows join the out-of-sample pool
+    oos <- rbind(pool, data.table(y = f$val$y, mu = f$val$mu, pos = ft$sr_pos_group[f$val$row_i]))
+    size_all <- nb_size_ml(oos$y, oos$mu)
+    pos_n <- oos[, .N, by = pos]
+    pos_size <- oos[pos %in% pos_n[N >= MIN_POS_N, pos], .(size = nb_size_ml(y, mu)), by = pos]
+    te_pos <- ft$sr_pos_group[te]
+    size <- fifelse(te_pos %in% pos_size$pos, pos_size$size[match(te_pos, pos_size$pos)], size_all)
+    preds[[length(preds) + 1]] <- data.table(row_i = te, cand = cand, mu = mu, size = size, trees = f$best,
+                                             fit_date = fit_date, size_own_pos = te_pos %in% pos_size$pos)
+    pool <- rbind(pool, data.table(y = ft$y[te], mu = mu, pos = te_pos))  # scored rows join the out-of-sample pool
     if (i %% 15 == 0) say("  ", cand, ": ", i, " of ", length(refs), " rounds, ", round(as.numeric(difftime(Sys.time(), t0, units = "mins")), 1), " min")
     if (i == length(refs)) {
       imp <- xgb.importance(model = f$model)
@@ -197,9 +214,12 @@ for (cand in c("rating", "scratch")) {
     }
   }
 }
-pr <- dcast(rbindlist(preds), row_i ~ cand, value.var = c("mu", "size", "trees", "fit_date"))
-pr <- merge(ft[, .(row_i, match_id, player_id, season, games_before, y)], pr, by = "row_i")
+pr <- dcast(rbindlist(preds), row_i ~ cand, value.var = c("mu", "size", "trees", "fit_date", "size_own_pos"))
+pr <- merge(ft[, .(row_i, match_id, player_id, season, games_before, sr_pos_group, y)], pr, by = "row_i")
 stopifnot(nrow(pr) == ft[season %in% 2023:2025, .N], !anyNA(pr$mu_rating), !anyNA(pr$mu_scratch))
+arrow::write_parquet(pr, file.path(out_dir, paste0("xgb_", stat, ".parquet")))  # predictions first, scores after
+say("2025 rows on their own position's NB size: (a) ", pr[season == 2025L, mean(size_own_pos_rating)],
+    ", (b) ", pr[season == 2025L, mean(size_own_pos_scratch)])
 pr[, `:=`(rps_xa = rps_nb(y, mu_rating, size_rating), rps_xb = rps_nb(y, mu_scratch, size_scratch))]
 arrow::write_parquet(pr, file.path(out_dir, paste0("xgb_", stat, ".parquet")))
 

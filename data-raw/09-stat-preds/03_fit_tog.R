@@ -159,6 +159,10 @@ fit_predict <- function(train, test, slot_col, with_sub, use_era = FALSE) {
   out
 }
 
+# Training-row rule (30 Nov): the table and the stat ratings both start in 2021, so a 2021 row with few
+# "earlier games" is usually an established player seen for the first time (673 rows with none, averaging
+# 14.5 disposals against 9.6 for real debutants in 2022-2025). Training rows must be from 2022 on or have
+# at least 5 earlier games. Scored rows are never filtered.
 # Walk forward ----
 ft[, row_id := .I]
 refs <- sort(unique(ft[season >= 2022L, sr_ref_date]))
@@ -166,7 +170,7 @@ say("walking forward over ", length(refs), " reference dates, 2022-2025")
 preds <- vector("list", length(refs))
 for (i in seq_along(refs)) {
   d <- refs[i]
-  train <- ft[match_date < d]
+  train <- ft[match_date < d & (season >= 2022L | games_before >= 5L)]
   test <- ft[sr_ref_date == d]
   stopifnot(nrow(train) > 5000, all(train$match_date < min(test$match_date)))
   pa <- fit_predict(train, test, "slot_sub", TRUE)

@@ -53,6 +53,10 @@ ft[, tog_band := cut(exp_tog_subera, c(-Inf, 0.6, 0.8, Inf), labels = c("under 6
 N_WORKERS <- 4L
 cl <- parallel::makeCluster(N_WORKERS)
 invisible(parallel::clusterEvalQ(cl, suppressPackageStartupMessages(library(data.table))))
+# Training-row rule (30 Nov): the table and the stat ratings both start in 2021, so a 2021 row with few
+# "earlier games" is usually an established player seen for the first time (673 rows with none, averaging
+# 14.5 disposals against 9.6 for real debutants in 2022-2025). Training rows must be from 2022 on or have
+# at least 5 earlier games. Scored rows are never filtered.
 nb_size_ml <- function(y, mu) {
   ok <- mu > 0
   f <- function(ls) -sum(dnbinom(y[ok], size = exp(ls), mu = mu[ok], log = TRUE))
@@ -82,7 +86,7 @@ score_one <- function(stat) {
 
   # NB size per listed position, walked forward
   refs <- sort(unique(d[season >= 2022L, sr_ref_date]))
-  dl <- d[, .(match_date, sr_pos_group, y, mu2)]
+  dl <- d[season >= 2022L | games_before >= 5L, .(match_date, sr_pos_group, y, mu2)]
   parallel::clusterExport(cl, c("dl", "nb_size_ml"), envir = environment())
   sizes <- rbindlist(parallel::parLapply(cl, as.list(refs), function(r) {
     tr <- dl[match_date < r]
