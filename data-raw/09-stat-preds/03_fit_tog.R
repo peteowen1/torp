@@ -128,8 +128,16 @@ fit_predict <- function(train, test, slot_col, with_sub, use_era = FALSE) {
   te[, slot := factor(as.character(slot), levels = levels(tr$slot))]
   stopifnot(!anyNA(te$slot))
 
-  f_exit <- if (multi_era) exit ~ slot * era + hist_band else exit ~ slot + hist_band
-  f_norm <- if (multi_era) tog ~ slot * era + hist_band + r + l1 + l3 else tog ~ slot + hist_band + r + l1 + l3
+  # History band: with the 2021 training-row rule the earliest folds can hold only "5+"; a band the fit
+  # has not seen goes to the nearest one it has, and a one-level band drops out of the formulas.
+  hb_order <- c("0", "1-4", "5+")
+  hb_seen <- intersect(hb_order, unique(tr$hist_band))
+  near <- function(h) hb_seen[which.min(abs(match(hb_seen, hb_order) - match(h, hb_order)))]
+  te[!hist_band %in% hb_seen, hist_band := vapply(hist_band, near, character(1))]
+  hb_term <- if (length(hb_seen) >= 2) " + hist_band" else ""
+  slot_term <- if (multi_era) "slot * era" else "slot"
+  f_exit <- as.formula(paste0("exit ~ ", slot_term, hb_term))
+  f_norm <- as.formula(paste0("tog ~ ", slot_term, hb_term, " + r + l1 + l3"))
   g_exit <- glm(f_exit, family = binomial(), data = tr)
   m_norm <- lm(f_norm, data = tr[exit == 0L])
   tn_rows <- tr[exit == 0L]
