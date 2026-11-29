@@ -189,11 +189,20 @@ for (arm in c("sub", "nosub")) {
   ms <- mix_stats(sc, arm)
   sc[, (paste0(arm, "_mean")) := ms$mean]; sc[, (paste0(arm, "_crps")) := ms$crps]
 }
-sc[, rating_mean := tn_mean(r, rating_sd, 0, 1)]
-sc[, rating_crps := vapply(seq_len(.N), function(k)
-  sum((tn_cdf(GRID, r[k], rating_sd[k], 0, 1) - (GRID >= tog[k]))^2) * diff(GRID)[1], numeric(1))]
+# Baseline: the rating itself is the mean; its distribution is a normal centred
+# on it, censored to [0, 1] (mass outside piles on the ends), so it is not
+# pulled off the rating the way truncation would pull it.
+sc[, rating_mean := pmin(pmax(r, 0), 1)]
+sc[, rating_crps := vapply(seq_len(.N), function(k) {
+  Fr <- pnorm(GRID, r[k], rating_sd[k]); Fr[length(GRID)] <- 1
+  sum((Fr - (GRID >= tog[k]))^2) * diff(GRID)[1]
+}, numeric(1))]
 stopifnot(!anyNA(sc[, .(sub_mean, nosub_mean, rating_mean, sub_crps, nosub_crps, rating_crps)]))
 res <- merge(res, sc[, .(row_id, sub_mean, nosub_mean, rating_mean)], by = "row_id", all.x = TRUE)
+# One expected-TOG column on every row for T4 (2021: the rating, flagged by t3_source)
+res[, `:=`(exp_tog_sub = fifelse(t3_source == "rating_fallback", pmin(pmax(r, 0), 1), sub_mean),
+           exp_tog_nosub = fifelse(t3_source == "rating_fallback", pmin(pmax(r, 0), 1), nosub_mean))]
+stopifnot(!anyNA(res$exp_tog_sub), !anyNA(res$exp_tog_nosub))
 
 # Scores: MAE of the mean and CRPS (both lower is better), with n ----
 sc[, sub_row := fifelse(named_pos_group == "SUB", "sub", "not sub")]
@@ -231,7 +240,8 @@ s25[, band := cut(nosub_mean, c(0, 0.6, 0.8, 1), labels = c("under 60%", "60-80%
 cal_by <- function(cut_name, lev) {
   s25[, level := as.character(lev)]
   s25[, .(n = .N, actual = mean(tog), rating = mean(rating_mean), sub = mean(sub_mean), nosub = mean(nosub_mean),
-          actual_exit = mean(tog < EXIT_T), sub_p_exit = mean(sub_p_exit), nosub_p_exit = mean(nosub_p_exit)),
+          actual_exit = mean(tog < EXIT_T), actual_exit_not_sub = mean(tog[named_pos_group != "SUB"] < EXIT_T),
+          n_exit_not_sub = sum(tog[named_pos_group != "SUB"] < EXIT_T), sub_p_exit = mean(sub_p_exit[named_pos_group != "SUB"]), nosub_p_exit = mean(nosub_p_exit)),
       by = level][, cut := cut_name][order(level)]
 }
 cal <- rbind(cal_by("slot", s25$named_pos_group), cal_by("history", s25$hist_band),
