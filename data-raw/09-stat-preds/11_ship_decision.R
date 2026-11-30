@@ -21,10 +21,16 @@ STATS <- c("disposals", "kicks", "handballs", "marks", "tackles", "goals", "behi
            "frees_for", "frees_against", "clangers", "turnovers")
 COMP <- c("b1", "b2", "b2b", "xa", "xb")
 CAND_ORDER <- c("xa", "xb", "blend")
+# Charter v1.4 (Pete, 30 Nov, before 2026 was read): rule 3 gates on listed-position cells only; time-on-ground and
+# history cells are reported, not gated.
+RULE3_CUTS <- "sr_pos_group"
+REPORT_CUTS <- c("tog_band", "hist_band")
+say("rule 3 cells: ", paste(RULE3_CUTS, collapse = ", "))
 
 rows_for <- function(dir, season, st) {
+  eval_season <- season
   rd <- function(f, cols) as.data.table(arrow::read_parquet(file.path(dir, f), col_select = cols))
-  b <- rd(paste0("baselines_", st, ".parquet"), c("match_id", "player_id", "season", "y", "mu1", "mu2", "size", "rps_b1", "rps_b2", "mean_b1", "tog_band", "hist_band"))[season == ..season]
+  b <- rd(paste0("baselines_", st, ".parquet"), c("match_id", "player_id", "season", "y", "mu1", "mu2", "size", "rps_b1", "rps_b2", "mean_b1", "tog_band", "hist_band"))[season == eval_season]
   g <- rd(paste0("gam_", st, ".parquet"), c("match_id", "player_id", "mu_gam", "rps_b2b", "mean_b2b"))
   x <- rd(paste0("xgb_", st, ".parquet"), c("match_id", "player_id", "sr_pos_group", "mu_rating", "size_rating", "mu_scratch", "size_scratch", "rps_xa", "rps_xb"))
   d <- merge(merge(b, g, by = c("match_id", "player_id")), x, by = c("match_id", "player_id"))
@@ -62,12 +68,13 @@ paired <- function(d, a, b) {
   c(est = sum(pm$s) / sum(pm$n), lo = unname(quantile(bb, 0.025)), hi = unname(quantile(bb, 0.975)))
 }
 # Rule 3 covers every calibration cell charter section 3 names: listed position, time-on-ground band, history
-calib_ok <- function(d, mean_col) {
+calib_ok <- function(d, mean_col, cuts = RULE3_CUTS) {
   pm <- d[[mean_col]]
-  c <- rbindlist(lapply(c("sr_pos_group", "tog_band", "hist_band"), function(g)
+  c <- rbindlist(lapply(cuts, function(g)
     d[, .(n = .N, act = mean(y), pred = mean(pm[.I])), by = .(level = as.character(get(g)))][, cut := g]))[n >= 200]
   stopifnot(!anyNA(c$pred), !anyNA(c$act))
   bad <- c[abs(pred / act - 1) > 0.10 & abs(pred - act) > 0.05]
+  if (!identical(cuts, RULE3_CUTS)) return(if (nrow(bad)) paste(tolower(bad$level), collapse = " ") else "")
   list(ok = nrow(bad) == 0L, bad = if (nrow(bad)) paste(tolower(bad$level), collapse = " ") else "")
 }
 
@@ -96,16 +103,19 @@ for (st in STATS) {
   } else {
     bl_ok <- sapply(c(b1 = "mean_b1", b2 = "mean_b2", b2b = "mean_b2b"), function(m) calib_ok(d, m)$ok)
     cands <- names(bl_ok)[bl_ok]
-    ship <- if (length(cands)) cands[which.min(rps[cands])] else "none passes rule 3"
+    ship <- if (length(cands)) cands[which.min(rps[cands])] else
+      paste0(c("b1", "b2", "b2b")[which.min(rps[c("b1", "b2", "b2b")])], " (flag: no baseline passes rule 3)")
   }
-  out[[st]] <- data.table(stat = st, n = nrow(d), ships = ship, rps_b1 = rps[["b1"]], rps_b2 = rps[["b2"]], rps_b2b = rps[["b2b"]],
+  shipped_mean <- if (ship %in% CAND_ORDER) paste0("mean_", ship) else if (ship %in% c("b1", "b2", "b2b")) paste0("mean_", ship) else "mean_b2"
+  reported <- calib_ok(d, shipped_mean, REPORT_CUTS)
+  out[[st]] <- data.table(stat = st, n = nrow(d), ships = ship, reported_calib_misses = reported, rps_b1 = rps[["b1"]], rps_b2 = rps[["b2"]], rps_b2b = rps[["b2b"]],
                           rps_xa = rps[["xa"]], rps_xb = rps[["xb"]], rps_blend = rps[["blend"]],
                           passing = paste(res[passes == TRUE, cand], collapse = " "),
                           failing = paste(res[passes == FALSE, sprintf("%s(%s)", cand, paste0(
                             ifelse(!beats_b1 | !beats_b2 | !beats_b2b, "baselines ", ""), ifelse(!ok_2025, "2025 ", ""),
                             ifelse(!calib_ok, paste0("calib:", calib_bad), "")))], collapse = " "))
-  say(sprintf("%s (n %d): ships %s | RPS b2 %.4f, xa %.4f, xb %.4f, blend %.4f | passing: %s | failing: %s",
-              st, nrow(d), ship, rps[["b2"]], rps[["xa"]], rps[["xb"]], rps[["blend"]], out[[st]]$passing, out[[st]]$failing))
+  say(sprintf("%s (n %d): ships %s [TOG/history cells over 10%% and 0.05: %s] | RPS b2 %.4f, xa %.4f, xb %.4f, blend %.4f | passing: %s | failing: %s",
+              st, nrow(d), ship, if (nzchar(reported)) reported else "none", rps[["b2"]], rps[["xa"]], rps[["xb"]], rps[["blend"]], out[[st]]$passing, out[[st]]$failing))
 }
 ship_tab <- rbindlist(out)
 fwrite(ship_tab, file.path(dir_eval, sprintf("ship_decision_%d.csv", EVAL)))
