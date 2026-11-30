@@ -24,7 +24,7 @@ CAND_ORDER <- c("xa", "xb", "blend")
 
 rows_for <- function(dir, season, st) {
   rd <- function(f, cols) as.data.table(arrow::read_parquet(file.path(dir, f), col_select = cols))
-  b <- rd(paste0("baselines_", st, ".parquet"), c("match_id", "player_id", "season", "y", "mu1", "mu2", "size", "rps_b1", "rps_b2", "mean_b1"))[season == ..season]
+  b <- rd(paste0("baselines_", st, ".parquet"), c("match_id", "player_id", "season", "y", "mu1", "mu2", "size", "rps_b1", "rps_b2", "mean_b1", "tog_band", "hist_band"))[season == ..season]
   g <- rd(paste0("gam_", st, ".parquet"), c("match_id", "player_id", "mu_gam", "rps_b2b", "mean_b2b"))
   x <- rd(paste0("xgb_", st, ".parquet"), c("match_id", "player_id", "sr_pos_group", "mu_rating", "size_rating", "mu_scratch", "size_scratch", "rps_xa", "rps_xb"))
   d <- merge(merge(b, g, by = c("match_id", "player_id")), x, by = c("match_id", "player_id"))
@@ -48,6 +48,11 @@ rows_for <- function(dir, season, st) {
            mean_blend = w["b1"] * fifelse(is.na(mu1), mu2, mu1) + w["b2"] * mu2 + w["b2b"] * fifelse(is.na(mu_gam), mu2, mu_gam) +
              w["xa"] * mu_rating + w["xb"] * mu_scratch,
            mean_xa = mu_rating, mean_xb = mu_scratch, mean_b2 = mu2)]
+  # Review (30 Nov): no silent drops, duplicates or NAs; each input must cover every row of the season
+  n_exp <- c(`2025` = 9931L, `2026` = 10028L)[[as.character(season)]]
+  stopifnot(nrow(b) == n_exp, nrow(d) == n_exp, !anyDuplicated(d[, .(match_id, player_id)]),
+            !anyNA(d[, .(y, mu2, size, mu_rating, size_rating, mu_scratch, size_scratch, rps_b1, rps_b2, rps_b2b, rps_xa, rps_xb,
+                         rps_blend, mean_b1, mean_b2, mean_b2b, mean_xa, mean_xb, mean_blend, sr_pos_group, tog_band, hist_band)]))
   d
 }
 set.seed(20261130)
@@ -56,10 +61,14 @@ paired <- function(d, a, b) {
   bb <- replicate(2000, { i <- sample.int(nrow(pm), replace = TRUE); sum(pm$s[i]) / sum(pm$n[i]) })
   c(est = sum(pm$s) / sum(pm$n), lo = unname(quantile(bb, 0.025)), hi = unname(quantile(bb, 0.975)))
 }
+# Rule 3 covers every calibration cell charter section 3 names: listed position, time-on-ground band, history
 calib_ok <- function(d, mean_col) {
-  c <- d[, .(n = .N, act = mean(y), pred = mean(get(mean_col))), by = sr_pos_group][n >= 200]
+  pm <- d[[mean_col]]
+  c <- rbindlist(lapply(c("sr_pos_group", "tog_band", "hist_band"), function(g)
+    d[, .(n = .N, act = mean(y), pred = mean(pm[.I])), by = .(level = as.character(get(g)))][, cut := g]))[n >= 200]
+  stopifnot(!anyNA(c$pred), !anyNA(c$act))
   bad <- c[abs(pred / act - 1) > 0.10 & abs(pred - act) > 0.05]
-  list(ok = nrow(bad) == 0L, bad = if (nrow(bad)) paste(tolower(bad$sr_pos_group), collapse = " ") else "")
+  list(ok = nrow(bad) == 0L, bad = if (nrow(bad)) paste(tolower(bad$level), collapse = " ") else "")
 }
 
 out <- list()
