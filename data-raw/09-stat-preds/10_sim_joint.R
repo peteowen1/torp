@@ -17,7 +17,15 @@
 suppressPackageStartupMessages(library(data.table))
 say <- function(...) cat(format(Sys.time(), "%H:%M:%S"), ..., "\n")
 t0 <- Sys.time()
-out_dir <- file.path("data-raw", "cache-stat-preds")
+# Evaluation season (charter: 2025 development, 2026 the holdout scored once with everything frozen).
+# STATPREDS_EVAL=2026 loads 2026, walks forward into it, writes to cache-stat-preds-2026/ and refuses to retune.
+EVAL <- as.integer(Sys.getenv("STATPREDS_EVAL", "2025")); stopifnot(EVAL %in% c(2025L, 2026L))
+N_EVAL <- c(`2025` = 9931L, `2026` = 10028L)[[as.character(EVAL)]]
+in_dir <- file.path("data-raw", "cache-stat-preds")
+out_dir <- if (EVAL == 2025L) in_dir else file.path("data-raw", "cache-stat-preds-2026")
+dir.create(out_dir, showWarnings = FALSE)
+N_UPTO <- 48452L + if (EVAL == 2026L) 10028L else 0L   # rows in seasons 2021..EVAL
+N_FROM23 <- 2L * 9931L + (EVAL == 2026L) * 9931L + N_EVAL   # rows in seasons 2023..EVAL
 FPL <- "C:/dev/fplverse/data/derived/afl"
 SIM <- c("kicks", "handballs", "marks", "tackles", "goals", "behinds", "hitouts", "frees_for", "frees_against", "clangers", "turnovers")
 AFW <- c(kicks = 3, handballs = 2, marks = 3, tackles = 4, hitouts = 1, goals = 6, behinds = 1, frees_for = 1, frees_against = -3)
@@ -27,24 +35,24 @@ LINES_DISP <- c(15.5, 20.5, 25.5, 30.5)
 set.seed(20261130)
 
 # Inputs ----
-ft <- as.data.table(arrow::read_parquet(file.path(out_dir, "features.parquet"),
-  col_select = c("match_id", "player_id", "season", "tog", "sr_pos_group")))[season %in% 2023:2025]
+ft <- as.data.table(arrow::read_parquet(file.path(in_dir, "features.parquet"),
+  col_select = c("match_id", "player_id", "season", "tog", "sr_pos_group")))[season %in% 2023:EVAL]
 tg <- as.data.table(arrow::read_parquet(file.path(out_dir, "tog_preds.parquet"),
   col_select = c("match_id", "player_id", "exp_tog_subera", "subera_p_exit", "subera_mu_exit", "subera_sd_exit",
                  "subera_mu_norm", "subera_sd_norm", "subera_lo_norm", "subera_hi_norm")))
 ft <- merge(ft, tg, by = c("match_id", "player_id")); setnames(ft, sub("^subera_", "", names(ft)))
-stopifnot(nrow(ft) == 3L * 9931L)
+stopifnot(nrow(ft) == N_FROM23)
 for (st in c(SIM, "disposals")) {
   x <- as.data.table(arrow::read_parquet(file.path(out_dir, paste0("xgb_", st, ".parquet")),
                                          col_select = c("match_id", "player_id", "y", "mu_rating", "size_rating")))
   setnames(x, c("y", "mu_rating", "size_rating"), paste0(c("y_", "mu_", "s1_"), st))
   ft <- merge(ft, x, by = c("match_id", "player_id"))
 }
-stopifnot(nrow(ft) == 3L * 9931L)
+stopifnot(nrow(ft) == N_FROM23)
 
 # Size given TOG per stat and listed position (as step 1), and normal scores for the copula, on 2023-2024 ----
 tr <- ft[season %in% 2023:2024]
-stopifnot(!any(tr$season == 2025L))
+stopifnot(!any(tr$season >= 2025L))
 sizes_c <- list(); Zs <- matrix(NA_real_, nrow(tr), length(SIM), dimnames = list(NULL, SIM))
 for (st in SIM) {
   mu_c <- pmax(tr[[paste0("mu_", st)]] * tr$tog / tr$exp_tog_subera, MU_FLOOR); y <- tr[[paste0("y_", st)]]
@@ -62,15 +70,15 @@ say("copula correlations (given actual TOG), 2023-2024, kicks-handballs by posit
     "; marks-kicks: ", paste(sprintf("%.2f", sapply(R_pos, function(R) R["marks", "kicks"])), collapse = " "))
 
 # 2025 rows matched to fplverse's ----
-sp <- fread(file.path(FPL, "stat_spread_test.csv.gz"))[season == 2025L]
+sp <- fread(file.path(FPL, "stat_spread_test.csv.gz"))[season == EVAL]
 sp[, `:=`(player_id = as.character(player_id), match_id = as.character(match_id))]
-d <- merge(ft[season == 2025L], sp[, c("match_id", "player_id", "af", "crps_sim", "af_q10", "af_q90",
+d <- merge(ft[season == EVAL], sp[, c("match_id", "player_id", "af", "crps_sim", "af_q10", "af_q90",
                                       paste0("p_disp_", format(LINES_DISP, nsmall = 1))), with = FALSE], by = c("match_id", "player_id"))
 d[, af_ours := Reduce(`+`, Map(function(s, w) w * get(paste0("y_", s)), names(AFW), AFW))]
 say("2025 rows matched to fplverse: ", nrow(d), "; Fantasy formula equals fplverse's af on ", d[af_ours == af, .N], " of ", nrow(d))
 # 2 rows (2025 round 2, CD_M20250140205: De Koning 71 v 72, Marshall 143 v 142) differ by a point each: a free kick
 # moved between players in a later data revision. Dropped, so both sides are scored on the same outcome.
-stopifnot(d[af_ours != af, .N] <= 2L)
+stopifnot(d[af_ours != af, .N] <= max(2L, ceiling(0.005 * nrow(d))))  # data revisions: 2 rows in 2025; at most 0.5%, logged below
 say("dropped for a data-revision mismatch: ", d[af_ours != af, .N], " rows")
 d <- d[af_ours == af]
 stopifnot(nrow(d) > 9000)
@@ -159,5 +167,5 @@ say(sprintf("kicks-handballs correlation, simulated within-row mean: indep %.3f,
             mean(r$kh_indep, na.rm = TRUE), mean(r$kh_tog, na.rm = TRUE), mean(r$kh_togcorr, na.rm = TRUE), act))
 cov_pos <- r[, .(n = .N, fpl = mean(cover_fpl), togcorr = mean(cover_togcorr)), by = sr_pos_group][order(sr_pos_group)]
 say("coverage by listed position (fplverse / togcorr): ", paste(sprintf("%s %.2f/%.2f (n %d)", tolower(cov_pos$sr_pos_group), cov_pos$fpl, cov_pos$togcorr, cov_pos$n), collapse = ", "))
-fwrite(r, file.path(out_dir, "sim_joint_2025.csv.gz"))
+fwrite(r, file.path(out_dir, sprintf("sim_joint_%d.csv.gz", EVAL)))
 say("done in ", round(as.numeric(difftime(Sys.time(), t0, units = "mins")), 1), " min")

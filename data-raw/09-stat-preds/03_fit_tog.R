@@ -43,11 +43,19 @@ say <- function(...) cat(format(Sys.time(), "%H:%M:%S"), ..., "\n")
 t_start <- Sys.time()
 
 EXIT_T <- 0.5
-HOLDOUT <- 2026L
+# Evaluation season (charter: 2025 development, 2026 the holdout scored once with everything frozen).
+# STATPREDS_EVAL=2026 loads 2026, walks forward into it, writes to cache-stat-preds-2026/ and refuses to retune.
+EVAL <- as.integer(Sys.getenv("STATPREDS_EVAL", "2025")); stopifnot(EVAL %in% c(2025L, 2026L))
+N_EVAL <- c(`2025` = 9931L, `2026` = 10028L)[[as.character(EVAL)]]
+in_dir <- file.path("data-raw", "cache-stat-preds")
+out_dir <- if (EVAL == 2025L) in_dir else file.path("data-raw", "cache-stat-preds-2026")
+dir.create(out_dir, showWarnings = FALSE)
+N_UPTO <- 48452L + if (EVAL == 2026L) 10028L else 0L   # rows in seasons 2021..EVAL
+N_FROM23 <- 2L * 9931L + (EVAL == 2026L) * 9931L + N_EVAL   # rows in seasons 2023..EVAL
+HOLDOUT <- EVAL + 1L
 GRID <- seq(0, 1, by = 0.005)
 
-out_dir <- file.path("data-raw", "cache-stat-preds")
-ft <- as.data.table(arrow::read_parquet(file.path(out_dir, "features.parquet"),
+ft <- as.data.table(arrow::read_parquet(file.path(in_dir, "features.parquet"),
   col_select = c("match_id", "player_id", "team", "season", "round", "match_date", "sr_ref_date",
                  "tog", "sr_cond_tog_rating", "lineup_position", "named_pos_group", "is_sub",
                  "games_before", "tog_last1", "tog_last3_mean")))
@@ -267,7 +275,7 @@ boot_diff <- function(dt, col) {
   b <- replicate(2000, { k <- sample.int(nrow(per_match), replace = TRUE); sum(per_match$d[k]) / sum(per_match$n[k]) })
   c(est = sum(per_match$d) / sum(per_match$n), quantile(b, c(0.025, 0.975)))
 }
-s25 <- sc[season == 2025L]
+s25 <- sc[season == EVAL]
 for (arm in c("sub", "nosub", "subera")) for (grp in c("all", "not sub")) {
   dd <- if (grp == "all") s25 else s25[sub_row == "not sub"]
   bd <- boot_diff(dd, paste0(arm, "_crps"))

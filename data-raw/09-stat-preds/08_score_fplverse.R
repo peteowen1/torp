@@ -11,24 +11,32 @@
 
 suppressPackageStartupMessages(library(data.table))
 say <- function(...) cat(format(Sys.time(), "%H:%M:%S"), ..., "\n")
-out_dir <- file.path("data-raw", "cache-stat-preds")
+# Evaluation season (charter: 2025 development, 2026 the holdout scored once with everything frozen).
+# STATPREDS_EVAL=2026 loads 2026, walks forward into it, writes to cache-stat-preds-2026/ and refuses to retune.
+EVAL <- as.integer(Sys.getenv("STATPREDS_EVAL", "2025")); stopifnot(EVAL %in% c(2025L, 2026L))
+N_EVAL <- c(`2025` = 9931L, `2026` = 10028L)[[as.character(EVAL)]]
+in_dir <- file.path("data-raw", "cache-stat-preds")
+out_dir <- if (EVAL == 2025L) in_dir else file.path("data-raw", "cache-stat-preds-2026")
+dir.create(out_dir, showWarnings = FALSE)
+N_UPTO <- 48452L + if (EVAL == 2026L) 10028L else 0L   # rows in seasons 2021..EVAL
+N_FROM23 <- 2L * 9931L + (EVAL == 2026L) * 9931L + N_EVAL   # rows in seasons 2023..EVAL
 FPL <- "C:/dev/fplverse/data/derived/afl"
 COMP <- c("b1", "b2", "b2b", "xa", "xb")
 STATS9 <- c("kicks", "handballs", "marks", "tackles", "hitouts", "goals", "behinds", "frees_for", "frees_against")
 
-fr <- fread(file.path(FPL, "stat_rates_v2_test.csv.gz"))[season == 2025L]
-stopifnot(nrow(fr) > 0, all(fr$season == 2025L))
+fr <- fread(file.path(FPL, "stat_rates_v2_test.csv.gz"))[season == EVAL]
+stopifnot(nrow(fr) > 0, all(fr$season == EVAL))
 fr[, player_id := as.character(player_id)]; fr[, match_id := as.character(match_id)]
 stopifnot(!anyDuplicated(fr[, .(match_id, player_id)]))
 say("fplverse stat_rates rows, 2025: ", nrow(fr), " (rounds ", paste(range(fr$round), collapse = "-"), ")")
 
 rd <- function(f, cols) as.data.table(arrow::read_parquet(file.path(out_dir, f), col_select = cols))
 ours <- function(st) {
-  b <- rd(paste0("baselines_", st, ".parquet"), c("match_id", "player_id", "season", "y", "mu1", "mu2", "size"))[season == 2025L]
+  b <- rd(paste0("baselines_", st, ".parquet"), c("match_id", "player_id", "season", "y", "mu1", "mu2", "size"))[season == EVAL]
   g <- rd(paste0("gam_", st, ".parquet"), c("match_id", "player_id", "mu_gam"))
   x <- rd(paste0("xgb_", st, ".parquet"), c("match_id", "player_id", "mu_rating", "size_rating", "mu_scratch", "size_scratch"))
   d <- merge(merge(b, g, by = c("match_id", "player_id")), x, by = c("match_id", "player_id"))
-  stopifnot(nrow(d) == 9931L)
+  stopifnot(nrow(d) == N_EVAL)
   d
 }
 wts <- function(st) unlist(jsonlite::read_json(file.path("data-raw", "09-stat-preds", paste0("blend_weights_", st, ".json")))$weights)[COMP]
@@ -75,13 +83,13 @@ for (st in STATS9) {
 A <- rbindlist(resA); fwrite(A, file.path(out_dir, "fplverse_compare_means.csv"))
 
 # B. fplverse's own distribution at its lines ----
-sp <- fread(file.path(FPL, "stat_spread_test.csv.gz"))[season == 2025L]
+sp <- fread(file.path(FPL, "stat_spread_test.csv.gz"))[season == EVAL]
 sp[, player_id := as.character(player_id)]; sp[, match_id := as.character(match_id)]
 stopifnot(nrow(sp) > 0, !anyDuplicated(sp[, .(match_id, player_id)]))
 say("fplverse stat_spread rows, 2025: ", nrow(sp))
 LINESB <- list(disposals = c(15.5, 20.5, 25.5, 30.5), goals = c(0.5, 1.5, 2.5), tackles = c(3.5, 5.5), marks = c(4.5, 6.5))
 COLB <- c(disposals = "disp", goals = "goals", tackles = "tackles", marks = "marks")
-eps <- 1e-6
+eps <- 1 / 800  # 400-draw probabilities can be exactly 0 or 1; same clip both sides (rechecked 30 Nov)
 ll <- function(p, o) { p <- pmin(pmax(p, eps), 1 - eps); -(o * log(p) + (1 - o) * log(1 - p)) }
 resB <- list()
 for (st in names(LINESB)) {

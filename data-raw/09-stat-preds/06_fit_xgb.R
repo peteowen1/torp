@@ -24,7 +24,16 @@
 suppressPackageStartupMessages({ library(data.table); library(xgboost) })
 say <- function(...) cat(format(Sys.time(), "%H:%M:%S"), ..., "\n")
 t_start <- Sys.time()
-HOLDOUT <- 2026L
+# Evaluation season (charter: 2025 development, 2026 the holdout scored once with everything frozen).
+# STATPREDS_EVAL=2026 loads 2026, walks forward into it, writes to cache-stat-preds-2026/ and refuses to retune.
+EVAL <- as.integer(Sys.getenv("STATPREDS_EVAL", "2025")); stopifnot(EVAL %in% c(2025L, 2026L))
+N_EVAL <- c(`2025` = 9931L, `2026` = 10028L)[[as.character(EVAL)]]
+in_dir <- file.path("data-raw", "cache-stat-preds")
+out_dir <- if (EVAL == 2025L) in_dir else file.path("data-raw", "cache-stat-preds-2026")
+dir.create(out_dir, showWarnings = FALSE)
+N_UPTO <- 48452L + if (EVAL == 2026L) 10028L else 0L   # rows in seasons 2021..EVAL
+N_FROM23 <- 2L * 9931L + (EVAL == 2026L) * 9931L + N_EVAL   # rows in seasons 2023..EVAL
+HOLDOUT <- EVAL + 1L
 NTHREAD <- 4L
 FLOOR_MU <- 0.01
 ES_ROUNDS <- 4L
@@ -33,16 +42,15 @@ REFIT_EVERY <- 4L
 args <- commandArgs(trailingOnly = TRUE)
 mode <- args[1]; stat <- args[2]
 stopifnot(mode %in% c("--profile", "--tune", "--score"), !is.na(stat))
-out_dir <- file.path("data-raw", "cache-stat-preds")
 params_file <- file.path("data-raw", "09-stat-preds", paste0("xgb_params_", stat, ".json"))
 
 # Data ----
-ft <- as.data.table(arrow::read_parquet(file.path(out_dir, "features.parquet")))
+ft <- as.data.table(arrow::read_parquet(file.path(in_dir, "features.parquet")))
 ft <- ft[season < HOLDOUT]
-stopifnot(nrow(ft) == 48452L, max(ft$season) < HOLDOUT)
+stopifnot(nrow(ft) == N_UPTO, max(ft$season) < HOLDOUT)
 tg <- as.data.table(arrow::read_parquet(file.path(out_dir, "tog_preds.parquet"), col_select = c("match_id", "player_id", "exp_tog_subera")))
 ft <- merge(ft, tg, by = c("match_id", "player_id"))
-stopifnot(nrow(ft) == 48452L, !anyNA(ft$exp_tog_subera))
+stopifnot(nrow(ft) == N_UPTO, !anyNA(ft$exp_tog_subera))
 ft[, y := get(stat)]
 ft[, mu_rating := get(paste0("sr_", stat, "_rating")) * exp_tog_subera]
 n_floor <- ft[mu_rating < FLOOR_MU, .N]
@@ -58,6 +66,7 @@ feat <- c(feat, intersect(c("home", "is_sub", "is_bench", "games_before", "tog_l
   "team_epr", "team_epr_recv", "team_epr_disp", "team_epr_spoil", "team_xrapm", "opp_epr", "opp_epr_recv",
   "opp_epr_disp", "opp_epr_spoil", "opp_xrapm", "epr_diff", "travel_km", "opp_travel_km", "interstate",
   "team_days_rest", "fc_temp", "fc_precip", "fc_wind", "fc_humidity", "round", "exp_tog_subera"), nm))
+ft[is.na(named_pos_group), named_pos_group := "BENCH"]  # 4 rows in 2026, none before (T3 does the same)
 for (lv in sort(unique(ft$named_pos_group))) { cn <- paste0("slot_", lv); ft[, (cn) := as.integer(named_pos_group == lv)]; feat <- c(feat, cn) }
 for (lv in sort(unique(ft$sr_pos_group))) { cn <- paste0("listed_", lv); ft[, (cn) := as.integer(sr_pos_group == lv)]; feat <- c(feat, cn) }
 banned <- c("tog", CORE, "y", "match_id", "player_id", "match_date", "sr_ref_date", "season", "team", "opp", "venue_name")
@@ -142,6 +151,7 @@ GRID <- CJ(max_depth = c(3L, 5L), min_child_weight = c(20, 100))
 BASE_P <- list(eta = 0.1, subsample = 0.8, colsample_bytree = 0.5, lambda = 1)
 
 if (mode == "--tune") {
+  if (EVAL != 2025L) stop("--tune is only for the 2025 development run; the settings are frozen")
   if (file.exists(params_file)) stop(params_file, " already exists: the settings are frozen. Delete it only to redo the tuning on purpose.")
   fold_refs <- sort(unique(ft$sr_ref_date[ft$season %in% 2023:2024]))
   fold_refs <- fold_refs[seq(2, length(fold_refs), by = 3)]
@@ -192,7 +202,7 @@ sha <- git_out(c("log", "-1", "--format=%h", "--", params_file))
 say("settings file md5 ", unname(tools::md5sum(params_file)))
 say("frozen settings from ", params_file, " at commit ", sha)
 stopifnot(identical(pj$features, feat))
-refs <- sort(unique(ft$sr_ref_date[ft$season %in% 2023:2025]))
+refs <- sort(unique(ft$sr_ref_date[ft$season %in% 2023:EVAL]))
 preds <- list()
 for (cand in c("rating", "scratch")) {
   chosen <- as.data.frame(pj$chosen); ch <- chosen[chosen[["cand"]] == cand, , drop = FALSE]
@@ -230,10 +240,10 @@ for (cand in c("rating", "scratch")) {
 }
 pr <- dcast(rbindlist(preds), row_i ~ cand, value.var = c("mu", "size", "trees", "fit_date", "size_own_pos"))
 pr <- merge(ft[, .(row_i, match_id, player_id, season, games_before, sr_pos_group, y)], pr, by = "row_i")
-stopifnot(nrow(pr) == ft[season %in% 2023:2025, .N], !anyNA(pr$mu_rating), !anyNA(pr$mu_scratch))
+stopifnot(nrow(pr) == ft[season %in% 2023:EVAL, .N], !anyNA(pr$mu_rating), !anyNA(pr$mu_scratch))
 arrow::write_parquet(pr, file.path(out_dir, paste0("xgb_", stat, ".parquet")))  # predictions first, scores after
-say("2025 rows on their own position's NB size: (a) ", pr[season == 2025L, mean(size_own_pos_rating)],
-    ", (b) ", pr[season == 2025L, mean(size_own_pos_scratch)])
+say("2025 rows on their own position's NB size: (a) ", pr[season == EVAL, mean(size_own_pos_rating)],
+    ", (b) ", pr[season == EVAL, mean(size_own_pos_scratch)])
 pr[, `:=`(rps_xa = rps_nb(y, mu_rating, size_rating), rps_xb = rps_nb(y, mu_scratch, size_scratch))]
 arrow::write_parquet(pr, file.path(out_dir, paste0("xgb_", stat, ".parquet")))
 
@@ -242,8 +252,8 @@ b <- as.data.table(arrow::read_parquet(file.path(out_dir, paste0("baselines_", s
                                        col_select = c("match_id", "player_id", "rps_b1", "rps_b2", "mean_b1", "mu2", "size")))
 g <- as.data.table(arrow::read_parquet(file.path(out_dir, paste0("gam_", stat, ".parquet")),
                                        col_select = c("match_id", "player_id", "rps_b2b", "mean_b2b")))
-s <- merge(merge(pr[season == 2025L], b, by = c("match_id", "player_id")), g, by = c("match_id", "player_id"))
-stopifnot(nrow(s) == 9931L)
+s <- merge(merge(pr[season == EVAL], b, by = c("match_id", "player_id")), g, by = c("match_id", "player_id"))
+stopifnot(nrow(s) == N_EVAL)
 s[, `:=`(rps_xa_b2size = rps_nb(y, mu_rating, size), rps_xb_b2size = rps_nb(y, mu_scratch, size))]
 s[, hist_band := fcase(games_before == 0L, "0", games_before <= 4L, "1-4", default = "5+")]
 summ <- function(dt) dt[, .(n = .N, rps_b1 = mean(rps_b1), rps_b2 = mean(rps_b2), rps_b2b = mean(rps_b2b),

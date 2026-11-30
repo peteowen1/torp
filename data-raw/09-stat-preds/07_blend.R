@@ -16,7 +16,15 @@ say <- function(...) cat(format(Sys.time(), "%H:%M:%S"), ..., "\n")
 args <- commandArgs(trailingOnly = TRUE)
 mode <- args[1]; stats <- args[-1]
 stopifnot(mode %in% c("--fit", "--score"), length(stats) > 0)
-out_dir <- file.path("data-raw", "cache-stat-preds")
+# Evaluation season (charter: 2025 development, 2026 the holdout scored once with everything frozen).
+# STATPREDS_EVAL=2026 loads 2026, walks forward into it, writes to cache-stat-preds-2026/ and refuses to retune.
+EVAL <- as.integer(Sys.getenv("STATPREDS_EVAL", "2025")); stopifnot(EVAL %in% c(2025L, 2026L))
+N_EVAL <- c(`2025` = 9931L, `2026` = 10028L)[[as.character(EVAL)]]
+in_dir <- file.path("data-raw", "cache-stat-preds")
+out_dir <- if (EVAL == 2025L) in_dir else file.path("data-raw", "cache-stat-preds-2026")
+dir.create(out_dir, showWarnings = FALSE)
+N_UPTO <- 48452L + if (EVAL == 2026L) 10028L else 0L   # rows in seasons 2021..EVAL
+N_FROM23 <- 2L * 9931L + (EVAL == 2026L) * 9931L + N_EVAL   # rows in seasons 2023..EVAL
 COMP <- c("b1", "b2", "b2b", "xa", "xb")
 
 load_rows <- function(stat) {
@@ -24,8 +32,8 @@ load_rows <- function(stat) {
   b <- rd(paste0("baselines_", stat, ".parquet"), c("match_id", "player_id", "season", "y", "mu1", "mu2", "size"))
   g <- rd(paste0("gam_", stat, ".parquet"), c("match_id", "player_id", "mu_gam"))
   x <- rd(paste0("xgb_", stat, ".parquet"), c("match_id", "player_id", "mu_rating", "size_rating", "mu_scratch", "size_scratch"))
-  d <- merge(merge(b[season %in% 2023:2025], g, by = c("match_id", "player_id")), x, by = c("match_id", "player_id"))
-  n_exp <- c(`2023` = 9931L, `2024` = 9931L, `2025` = 9931L)
+  d <- merge(merge(b[season %in% 2023:EVAL], g, by = c("match_id", "player_id")), x, by = c("match_id", "player_id"))
+  n_exp <- c(`2023` = 9931L, `2024` = 9931L, `2025` = 9931L, `2026` = 10028L)[as.character(2023:EVAL)]
   got <- d[, .N, by = season][order(season)]
   stopifnot(identical(setNames(got$N, got$season), n_exp), !anyNA(d[, .(y, mu2, size, mu_rating, size_rating, mu_scratch, size_scratch)]))
   d
@@ -47,6 +55,7 @@ cdfs <- function(d) {
 chunks <- function(n, size = 2000L) split(seq_len(n), ceiling(seq_len(n) / size))
 
 if (mode == "--fit") {
+  if (EVAL != 2025L) stop("--fit is only for the 2025 development run; the weights are frozen")
   for (st in stats) {
     f_out <- file.path("data-raw", "09-stat-preds", paste0("blend_weights_", st, ".json"))
     if (file.exists(f_out)) stop(f_out, " already exists: the weights are frozen.")
@@ -88,7 +97,7 @@ for (st in stats) {
   same <- identical(paste(git_out(c("show", paste0("HEAD:", f_in))), collapse = "\n"), paste(readLines(f_in, warn = FALSE), collapse = "\n"))
   if (!tracked || dirty || !same) stop(f_in, " is not committed as it stands: commit the frozen weights before scoring.")
   w <- unlist(jsonlite::read_json(f_in)$weights)[COMP]
-  d <- load_rows(st)[season == 2025L]
+  d <- load_rows(st)[season == EVAL]
   rps <- matrix(NA_real_, nrow(d), 6, dimnames = list(NULL, c(COMP, "blend")))
   for (k in chunks(nrow(d))) {
     F <- cdfs(d[k])

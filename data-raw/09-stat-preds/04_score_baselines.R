@@ -21,7 +21,16 @@
 suppressPackageStartupMessages(library(data.table))
 say <- function(...) cat(format(Sys.time(), "%H:%M:%S"), ..., "\n")
 t_start <- Sys.time()
-HOLDOUT <- 2026L
+# Evaluation season (charter: 2025 development, 2026 the holdout scored once with everything frozen).
+# STATPREDS_EVAL=2026 loads 2026, walks forward into it, writes to cache-stat-preds-2026/ and refuses to retune.
+EVAL <- as.integer(Sys.getenv("STATPREDS_EVAL", "2025")); stopifnot(EVAL %in% c(2025L, 2026L))
+N_EVAL <- c(`2025` = 9931L, `2026` = 10028L)[[as.character(EVAL)]]
+in_dir <- file.path("data-raw", "cache-stat-preds")
+out_dir <- if (EVAL == 2025L) in_dir else file.path("data-raw", "cache-stat-preds-2026")
+dir.create(out_dir, showWarnings = FALSE)
+N_UPTO <- 48452L + if (EVAL == 2026L) 10028L else 0L   # rows in seasons 2021..EVAL
+N_FROM23 <- 2L * 9931L + (EVAL == 2026L) * 9931L + N_EVAL   # rows in seasons 2023..EVAL
+HOLDOUT <- EVAL + 1L
 
 # Charter section 3 lines (count >= L) and 2021-2024 anchors (mean, share zero)
 LINES <- list(disposals = c(10, 15, 20, 25, 30), kicks = c(6, 9, 12), handballs = c(3, 6, 9),
@@ -36,8 +45,7 @@ args <- commandArgs(trailingOnly = TRUE)
 stats <- if (length(args)) args else "disposals"
 stopifnot(all(stats %in% names(LINES)))
 
-out_dir <- file.path("data-raw", "cache-stat-preds")
-ft <- as.data.table(arrow::read_parquet(file.path(out_dir, "features.parquet")))
+ft <- as.data.table(arrow::read_parquet(file.path(in_dir, "features.parquet")))
 ft <- ft[season < HOLDOUT]
 stopifnot(nrow(ft) > 0, max(ft$season) < HOLDOUT)
 tg <- as.data.table(arrow::read_parquet(file.path(out_dir, "tog_preds.parquet"),
@@ -150,7 +158,7 @@ fwrite(scores, file.path(out_dir, "baseline_scores.csv"))
 # Paired 2025 RPS difference, baseline 1 minus baseline 2, match bootstrap ----
 set.seed(20261130)
 for (s in stats) {
-  s25 <- res[[s]][season == 2025L]
+  s25 <- res[[s]][season == EVAL]
   for (hb in c("all", "0", "1-4", "5+")) {
     dd <- if (hb == "all") s25 else s25[hist_band == hb]
     pm <- dd[, .(d = sum(rps_b1 - rps_b2), n = .N), by = match_id]
@@ -162,7 +170,7 @@ for (s in stats) {
 
 # Calibration 2025: predicted mean and P(count >= L) vs actual, by position, TOG band, history ----
 cal <- rbindlist(lapply(res, function(sc) {
-  s25 <- sc[season == 2025L]
+  s25 <- sc[season == EVAL]
   pcols <- grep("^p_b[12]_", names(s25), value = TRUE)
   rbindlist(lapply(c("sr_pos_group", "tog_band", "hist_band"), function(g) {
     s25[, level := as.character(get(g))]

@@ -23,7 +23,16 @@
 suppressPackageStartupMessages({ library(data.table); library(mgcv) })
 say <- function(...) cat(format(Sys.time(), "%H:%M:%S"), ..., "\n")
 t_start <- Sys.time()
-HOLDOUT <- 2026L
+# Evaluation season (charter: 2025 development, 2026 the holdout scored once with everything frozen).
+# STATPREDS_EVAL=2026 loads 2026, walks forward into it, writes to cache-stat-preds-2026/ and refuses to retune.
+EVAL <- as.integer(Sys.getenv("STATPREDS_EVAL", "2025")); stopifnot(EVAL %in% c(2025L, 2026L))
+N_EVAL <- c(`2025` = 9931L, `2026` = 10028L)[[as.character(EVAL)]]
+in_dir <- file.path("data-raw", "cache-stat-preds")
+out_dir <- if (EVAL == 2025L) in_dir else file.path("data-raw", "cache-stat-preds-2026")
+dir.create(out_dir, showWarnings = FALSE)
+N_UPTO <- 48452L + if (EVAL == 2026L) 10028L else 0L   # rows in seasons 2021..EVAL
+N_FROM23 <- 2L * 9931L + (EVAL == 2026L) * 9931L + N_EVAL   # rows in seasons 2023..EVAL
+HOLDOUT <- EVAL + 1L
 DECAY <- 365
 REFIT_EVERY <- as.integer(Sys.getenv("REFIT_EVERY", "1"))
 SCORE_FROM <- as.integer(Sys.getenv("SCORE_FROM", "2022"))
@@ -33,17 +42,16 @@ profile <- "--profile" %in% args
 stats <- setdiff(args, "--profile")
 if (!length(stats)) stats <- "disposals"
 
-out_dir <- file.path("data-raw", "cache-stat-preds")
-ft <- as.data.table(arrow::read_parquet(file.path(out_dir, "features.parquet")))
+ft <- as.data.table(arrow::read_parquet(file.path(in_dir, "features.parquet")))
 ft <- ft[season < HOLDOUT]
-stopifnot(nrow(ft) == 48452L, max(ft$season) < HOLDOUT)
+stopifnot(nrow(ft) == N_UPTO, max(ft$season) < HOLDOUT)
 
 # Kickoff time, from the same source the feature table was built from
 suppressMessages(devtools::load_all(".", quiet = TRUE))
 ko <- unique(rbindlist(lapply(sort(unique(ft$season)), function(s)
   as.data.table(load_player_stats(s))[, .(match_id, utc_start_time)])), by = "match_id")
 ft <- merge(ft, ko, by = "match_id", all.x = TRUE)
-stopifnot(nrow(ft) == 48452L, !anyNA(ft$utc_start_time))
+stopifnot(nrow(ft) == N_UPTO, !anyNA(ft$utc_start_time))
 ft[, aest_start := lubridate::with_tz(lubridate::as_datetime(utc_start_time), "Australia/Brisbane")]
 ft[, `:=`(date_numeric = as.numeric(aest_start),
           aest_hour = (lubridate::hour(aest_start) * 60 + lubridate::minute(aest_start)) / 60,
@@ -162,7 +170,7 @@ for (st in stats) {
               g[, .(cut = "history", n = .N, rps_b2 = mean(rps_b2), rps_b2b = mean(rps_b2b),
                     mae_b2 = mean(abs(mu2 - y)), mae_b2b = mean(abs(mean_b2b - y))), by = .(stat, season, hist_band)], fill = TRUE)
   fwrite(sc, file.path(out_dir, paste0("gam_scores_", st, ".csv")))
-  s25 <- g[season == 2025L]
+  s25 <- g[season == EVAL]
   if (nrow(s25)) {
     pm <- s25[, .(dd = sum(rps_b2b - rps_b2), n = .N), by = match_id]
     set.seed(20261130)

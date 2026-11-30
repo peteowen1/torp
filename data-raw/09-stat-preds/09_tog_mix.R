@@ -18,19 +18,27 @@ args <- commandArgs(trailingOnly = TRUE)
 cand <- if (length(args)) args[1] else "xa"
 stopifnot(cand %in% c("xa", "xb"))
 mcol <- if (cand == "xa") "mu_rating" else "mu_scratch"; scol <- if (cand == "xa") "size_rating" else "size_scratch"
-out_dir <- file.path("data-raw", "cache-stat-preds")
+# Evaluation season (charter: 2025 development, 2026 the holdout scored once with everything frozen).
+# STATPREDS_EVAL=2026 loads 2026, walks forward into it, writes to cache-stat-preds-2026/ and refuses to retune.
+EVAL <- as.integer(Sys.getenv("STATPREDS_EVAL", "2025")); stopifnot(EVAL %in% c(2025L, 2026L))
+N_EVAL <- c(`2025` = 9931L, `2026` = 10028L)[[as.character(EVAL)]]
+in_dir <- file.path("data-raw", "cache-stat-preds")
+out_dir <- if (EVAL == 2025L) in_dir else file.path("data-raw", "cache-stat-preds-2026")
+dir.create(out_dir, showWarnings = FALSE)
+N_UPTO <- 48452L + if (EVAL == 2026L) 10028L else 0L   # rows in seasons 2021..EVAL
+N_FROM23 <- 2L * 9931L + (EVAL == 2026L) * 9931L + N_EVAL   # rows in seasons 2023..EVAL
 STATS <- c("disposals", "kicks", "handballs", "marks", "tackles", "goals", "behinds", "hitouts",
            "frees_for", "frees_against", "clangers", "turnovers")
 Q <- 20L; QS <- (seq_len(Q) - 0.5) / Q
 MU_FLOOR <- 1e-3
 
-ft <- as.data.table(arrow::read_parquet(file.path(out_dir, "features.parquet"),
-  col_select = c("match_id", "player_id", "season", "tog", "named_pos_group", "sr_pos_group")))[season %in% 2023:2025]
+ft <- as.data.table(arrow::read_parquet(file.path(in_dir, "features.parquet"),
+  col_select = c("match_id", "player_id", "season", "tog", "named_pos_group", "sr_pos_group")))[season %in% 2023:EVAL]
 tg <- as.data.table(arrow::read_parquet(file.path(out_dir, "tog_preds.parquet"),
   col_select = c("match_id", "player_id", "exp_tog_subera", "subera_p_exit", "subera_mu_exit", "subera_sd_exit",
                  "subera_mu_norm", "subera_sd_norm", "subera_lo_norm", "subera_hi_norm")))
 ft <- merge(ft, tg, by = c("match_id", "player_id"))
-stopifnot(nrow(ft) == 3L * 9931L, !anyNA(ft[season >= 2023, .(exp_tog_subera, subera_p_exit, subera_mu_norm, subera_sd_norm)]))
+stopifnot(nrow(ft) == N_FROM23, !anyNA(ft[season >= 2023, .(exp_tog_subera, subera_p_exit, subera_mu_norm, subera_sd_norm)]))
 setnames(ft, sub("^subera_", "", names(ft)))
 
 # T3 mixture CDF and quantiles, vectorised over rows ----
@@ -49,7 +57,7 @@ mix_quantiles <- function(d, qs) {
 }
 
 # Anchor 2: T3's central 80% interval ----
-d25 <- ft[season == 2025L]
+d25 <- ft[season == EVAL]
 qq <- mix_quantiles(d25, c(0.1, 0.9))
 d25[, inside := tog >= qq[, 1] & tog <= qq[, 2]]
 cov <- d25[, .(n = .N, inside_80 = round(mean(inside), 3)), by = named_pos_group][order(named_pos_group)]
@@ -62,7 +70,7 @@ for (st in STATS) {
                                          col_select = c("match_id", "player_id", "y", mcol, scol)))
   setnames(x, c(mcol, scol), c("mu", "size_f1"))
   d <- merge(ft, x, by = c("match_id", "player_id"))
-  stopifnot(nrow(d) == 3L * 9931L)
+  stopifnot(nrow(d) == N_FROM23)
   d[, mu_c := pmax(mu * tog / exp_tog_subera, MU_FLOOR)]
   # Anchor 1: count proportional to TOG (2023-2024)
   tr <- d[season %in% 2023:2024]
@@ -70,11 +78,11 @@ for (st in STATS) {
   a1 <- tr[, .(n = .N, ratio = sum(y) / sum(mu_c)), by = band][order(band)]
   anc[[st]] <- a1[, stat := st]
   # NB size given actual TOG, per listed position, on 2023-2024 only
-  stopifnot(!any(tr$season == 2025L))
+  stopifnot(!any(tr$season >= 2025L))
   sz <- tr[, .(size_c = exp(optimize(function(ls) -sum(dnbinom(y, size = exp(ls), mu = mu_c, log = TRUE)), c(-3, 9))$minimum),
                n_fit = .N), by = sr_pos_group]
-  s25 <- merge(d[season == 2025L], sz, by = "sr_pos_group")
-  stopifnot(nrow(s25) == 9931L)
+  s25 <- merge(d[season == EVAL], sz, by = "sr_pos_group")
+  stopifnot(nrow(s25) == N_EVAL)
   tq <- mix_quantiles(s25, QS)                        # rows x Q
   K <- max(qnbinom(1 - 1e-7, size = c(s25$size_f1, s25$size_c), mu = c(s25$mu, s25$mu / pmax(s25$exp_tog_subera, 0.05))), s25$y) + 1L
   rps_f1 <- numeric(nrow(s25)); rps_mx <- numeric(nrow(s25))
