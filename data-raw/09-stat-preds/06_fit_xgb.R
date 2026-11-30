@@ -178,8 +178,18 @@ if (mode == "--tune") {
 # --score ----
 stopifnot(file.exists(params_file))
 pj <- jsonlite::read_json(params_file, simplifyVector = TRUE)
-sha <- tryCatch(system2("git", c("log", "-1", "--format=%h", "--", params_file), stdout = TRUE), error = function(e) "")
-if (!length(sha) || !nzchar(sha)) stop(params_file, " is not committed: commit the frozen settings before scoring.")
+git_out <- function(a) tryCatch(suppressWarnings(system2("git", a, stdout = TRUE, stderr = FALSE)), error = function(e) character(0))
+tracked <- length(git_out(c("ls-files", "--error-unmatch", params_file))) > 0
+dirty <- length(git_out(c("status", "--porcelain", "--", params_file))) > 0
+head_copy <- paste(git_out(c("show", paste0("HEAD:", params_file))), collapse = "
+")
+disk_copy <- paste(readLines(params_file, warn = FALSE), collapse = "
+")
+if (!tracked || dirty || !identical(head_copy, disk_copy))
+  stop(params_file, " is not committed as it stands (tracked: ", tracked, ", uncommitted changes: ", dirty,
+       "): commit the frozen settings before scoring.")
+sha <- git_out(c("log", "-1", "--format=%h", "--", params_file))
+say("settings file md5 ", unname(tools::md5sum(params_file)))
 say("frozen settings from ", params_file, " at commit ", sha)
 stopifnot(identical(pj$features, feat))
 refs <- sort(unique(ft$sr_ref_date[ft$season %in% 2023:2025]))
@@ -188,17 +198,21 @@ for (cand in c("rating", "scratch")) {
   chosen <- as.data.frame(pj$chosen); ch <- chosen[chosen[["cand"]] == cand, , drop = FALSE]
   stopifnot(nrow(ch) == 1L)
   p <- c(pj$base, list(max_depth = ch$max_depth, min_child_weight = ch$min_child_weight))
-  pool <- data.table(y = numeric(0), mu = numeric(0), pos = character(0))
+  pool <- data.table(row_i = integer(0), y = numeric(0), mu = numeric(0), pos = character(0))
   MIN_POS_N <- 300L  # a position gets its own NB size once its out-of-sample pool has this many rows
   t0 <- Sys.time()
   f <- NULL
   for (i in seq_along(refs)) {
     r <- refs[i]
-    if ((i - 1L) %% REFIT_EVERY == 0L) { f <- fit_one(which(ft$match_date < r & ft$train_ok), cand, p); fit_date <- r }
+    if ((i - 1L) %% REFIT_EVERY == 0L) {
+      tr_idx <- which(ft$match_date < r & ft$train_ok)
+      f <- fit_one(tr_idx, cand, p); fit_date <- r
+    }
     te <- which(ft$sr_ref_date == r)
-    stopifnot(max(ft$match_date[ft$match_date < fit_date]) < min(ft$match_date[te]))
+    stopifnot(max(ft$match_date[tr_idx]) < min(ft$match_date[te]), !any(te %in% tr_idx))
     mu <- predict(f$model, dm(te, cand))
-    oos <- rbind(pool, data.table(y = f$val$y, mu = f$val$mu, pos = ft$sr_pos_group[f$val$row_i]))
+    v <- f$val[!row_i %in% pool$row_i]
+    oos <- rbind(pool, data.table(row_i = v$row_i, y = v$y, mu = v$mu, pos = ft$sr_pos_group[v$row_i]))
     size_all <- nb_size_ml(oos$y, oos$mu)
     pos_n <- oos[, .N, by = pos]
     pos_size <- oos[pos %in% pos_n[N >= MIN_POS_N, pos], .(size = nb_size_ml(y, mu)), by = pos]
@@ -206,7 +220,7 @@ for (cand in c("rating", "scratch")) {
     size <- fifelse(te_pos %in% pos_size$pos, pos_size$size[match(te_pos, pos_size$pos)], size_all)
     preds[[length(preds) + 1]] <- data.table(row_i = te, cand = cand, mu = mu, size = size, trees = f$best,
                                              fit_date = fit_date, size_own_pos = te_pos %in% pos_size$pos)
-    pool <- rbind(pool, data.table(y = ft$y[te], mu = mu, pos = te_pos))  # scored rows join the out-of-sample pool
+    pool <- rbind(pool, data.table(row_i = te, y = ft$y[te], mu = mu, pos = te_pos))  # scored rows join the out-of-sample pool
     if (i %% 15 == 0) say("  ", cand, ": ", i, " of ", length(refs), " rounds, ", round(as.numeric(difftime(Sys.time(), t0, units = "mins")), 1), " min")
     if (i == length(refs)) {
       imp <- xgb.importance(model = f$model)
