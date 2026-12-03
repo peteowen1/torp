@@ -66,8 +66,13 @@ fit_match_margin_calibration <- function(team_mdl_df, nthreads = 4L) {
 
   gam_result <- suppressMessages(.train_match_gams(team_mdl_df, train_filter = train_filter, nthreads = nthreads))
   gam_data <- gam_result$data
-  xgb_result <- suppressMessages(.train_match_xgb(gam_data, train_filter = train_filter))
-  xgb_data <- xgb_result$data
+  if (isTRUE(MATCH_BLEND_WEIGHT >= 1.0)) {
+    xgb_data <- gam_data
+    xgb_data$xgb_pred_score_diff <- gam_data$gam_pred_score_diff
+  } else {
+    xgb_result <- suppressMessages(.train_match_xgb(gam_data, train_filter = train_filter))
+    xgb_data <- xgb_result$data
+  }
 
   # The Input Blend itself, not a copy of it -- see .blend_gam_xgb() in
   # match_model.R. This sidecar gates what gets served, so it must calibrate

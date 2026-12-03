@@ -1071,15 +1071,23 @@ build_prediction_state <- function(week = NULL, weeks = NULL, season = NULL,
   team_mdl_df <- gam_result$data
 
   # Train XGBoost & Blend ----
-  xgb_result <- tryCatch({
-    cli::cli_h2("Training XGBoost models")
-    res <- .train_match_xgb(team_mdl_df)
-    team_mdl_df <- res$data
-    res
-  }, error = function(e) {
-    cli::cli_warn("XGBoost training failed ({conditionMessage(e)}), using GAM-only predictions")
-    NULL
-  })
+  # Skip expensive 5-stage OOF XGBoost training when MATCH_BLEND_WEIGHT >= 1.0
+  # (pure GAM mode: XGBoost gets zero blend weight, saving ~50-65% wall time
+  # with bit-identical predictions).
+  if (isTRUE(MATCH_BLEND_WEIGHT >= 1.0)) {
+    cli::cli_inform("MATCH_BLEND_WEIGHT = {MATCH_BLEND_WEIGHT}; skipping unused XGBoost training (pure GAM mode)")
+    xgb_result <- NULL
+  } else {
+    xgb_result <- tryCatch({
+      cli::cli_h2("Training XGBoost models")
+      res <- .train_match_xgb(team_mdl_df)
+      team_mdl_df <- res$data
+      res
+    }, error = function(e) {
+      cli::cli_warn("XGBoost training failed ({conditionMessage(e)}), using GAM-only predictions")
+      NULL
+    })
+  }
 
   # Blend GAM + XGBoost if XGBoost succeeded. The bare pred_* columns hold
   # the final values used downstream; gam_pred_* and xgb_pred_* remain on
