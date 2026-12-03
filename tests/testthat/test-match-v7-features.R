@@ -51,3 +51,34 @@ test_that("compute_afl_shot_accuracy_reversion is strictly lagged", {
   expect_equal(out$away_conv_luck[4], -10)
   expect_equal(out$conv_luck_diff[5], 20)
 })
+
+test_that("fit_afl_v7_residual_head and predict_afl_v7_residual shift margin and WP consistently", {
+  set.seed(42)
+  n <- 120L
+  df <- data.frame(
+    pred_margin = rnorm(n, 0, 20),
+    ridge_fast_diff = rnorm(n, 0, 10),
+    rook_diff = rnorm(n, 0, 0.1),
+    cont4_diff = rnorm(n, 0, 0.1)
+  )
+  df$pred_win <- stats::plogis(df$pred_margin / 20)
+  df$actual_margin <- df$pred_margin + 0.6 * df$ridge_fast_diff - 25 * df$rook_diff + rnorm(n, 0, 25)
+
+  fit <- fit_afl_v7_residual_head(df, feature_cols = c("ridge_fast_diff", "rook_diff", "cont4_diff"), lambda = 50)
+  expect_s3_class(fit, "afl_v7_residual_head")
+  expect_gt(fit$beta[["ridge_fast_diff"]], 0)
+  expect_lt(fit$beta[["rook_diff"]], 0)
+
+  nd <- data.frame(
+    pred_margin = c(0, 10),
+    pred_win = c(0.5, 0.65),
+    ridge_fast_diff = c(20, NA),
+    rook_diff = c(-0.2, 0),
+    cont4_diff = c(0.1, 0)
+  )
+  pr <- predict_afl_v7_residual(fit, nd)
+  expect_equal(nrow(pr), 2L)
+  expect_gt(pr$pred_margin_v7[1], nd$pred_margin[1])
+  expect_gt(pr$pred_win_v7[1], nd$pred_win[1])
+  expect_true(all(pr$pred_win_v7 > 0 & pr$pred_win_v7 < 1))
+})

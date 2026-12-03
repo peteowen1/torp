@@ -160,24 +160,16 @@ ev <- merge(ev, rbindlist(r_parts), by = "match_id", all.x = TRUE)
 ev[, ridge_resid := ridge_margin - pm]
 setorder(ev, season, mdate, match_id)
 
-# Strictly expanding OOS v7 residual head (2023-2026) — includes Betfair-discovered ridge_fast_diff + exp_diff!
+# Strictly expanding OOS v7 residual head (2023-2026) via exported torp functions!
 v7_cols <- c("ridge_resid", "ridge_fast_diff", "conv_luck_diff", "cont4_diff", "rook_diff", "exp_diff")
-ev[, `:=`(pm_v7 = pm, pw_v7 = pw)]
+ev[, `:=`(pm_v7 = pm, pw_v7 = pw, pred_margin = pm, pred_win = pw)]
 for (s in 2023:2026) {
   tr <- ev[season < s]; te_i <- which(ev$season == s)
   if (length(te_i) == 0L) next
-  Xtr <- as.matrix(tr[, ..v7_cols]); Xte <- as.matrix(ev[te_i, ..v7_cols])
-  mu <- apply(Xtr, 2, mean, na.rm = TRUE); sdv <- apply(Xtr, 2, sd, na.rm = TRUE)
-  sdv[!is.finite(sdv) | sdv < 1e-6] <- 1.0
-  for (j in seq_along(v7_cols)) {
-    Xtr[, j] <- (ifelse(is.finite(Xtr[, j]), Xtr[, j], mu[j]) - mu[j]) / sdv[j]
-    Xte[, j] <- (ifelse(is.finite(Xte[, j]), Xte[, j], mu[j]) - mu[j]) / sdv[j]
-  }
-  beta <- as.numeric(solve(crossprod(Xtr) + diag(450.0, ncol(Xtr)), crossprod(Xtr, tr$actual_margin - tr$pm)))
-  pm_new <- ev$pm[te_i] + as.numeric(Xte %*% beta)
-  sig_tr <- stats::sd(tr$actual_margin - tr$pm)
-  ev$pm_v7[te_i] <- pm_new
-  ev$pw_v7[te_i] <- stats::plogis(stats::qlogis(pmin(1 - 1e-6, pmax(1e-6, ev$pw[te_i]))) + (1.65 / sig_tr) * (pm_new - ev$pm[te_i]))
+  fit_v7 <- fit_afl_v7_residual_head(tr, feature_cols = v7_cols, lambda = 150.0, wp_slope = 1.85)
+  pr_v7 <- predict_afl_v7_residual(fit_v7, ev[te_i])
+  ev$pm_v7[te_i] <- pr_v7$pred_margin_v7
+  ev$pw_v7[te_i] <- pr_v7$pred_win_v7
 }
 
 # 3. Join Betfair AFL closing prices (+-3 day tolerance, matching EITHER runner order!) ----
