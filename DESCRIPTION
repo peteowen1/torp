@@ -44,6 +44,7 @@ Suggests:
     readr (>= 2.1.0),
     scales (>= 1.3.0),
     splitTools,
+    sportweather,
     rmarkdown,
     testthat (>= 3.0.0),
     torpmodels (>= 0.0.7),

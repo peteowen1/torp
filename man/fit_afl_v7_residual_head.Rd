@@ -26,7 +26,7 @@ v7 signals present in \code{train_df}).}
 
 \item{logit_scale}{Overall logit temperature stretch applied to the adjusted
 WP (default \code{1.08}, validated on 2023-2026 OOS \code{n = 783} cutting LL to
-\code{0.56065} and Betfair AFL gap by 54\\% to \code{+0.00761}; set \code{1.0} to disable).}
+\code{0.56065} and Betfair AFL gap by 54 percent to \code{+0.00761}; set \code{1.0} to disable).}
 }
 \value{
 Object of class \code{"afl_v7_residual_head"}.

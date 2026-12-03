@@ -178,7 +178,7 @@ compute_afl_shot_accuracy_reversion <- function(matches, alpha = 0.22, min_games
 #' @param wp_slope Logit shift per residual-SD margin delta (default `1.85`).
 #' @param logit_scale Overall logit temperature stretch applied to the adjusted
 #'   WP (default `1.08`, validated on 2023-2026 OOS `n = 783` cutting LL to
-#'   `0.56065` and Betfair AFL gap by 54\% to `+0.00761`; set `1.0` to disable).
+#'   `0.56065` and Betfair AFL gap by 54 percent to `+0.00761`; set `1.0` to disable).
 #' @return Object of class `"afl_v7_residual_head"`.
 #' @export
 fit_afl_v7_residual_head <- function(train_df,
@@ -254,4 +254,65 @@ predict_afl_v7_residual <- function(object, newdata) {
   ls <- if (!is.null(object$logit_scale) && is.finite(object$logit_scale)) object$logit_scale else 1.0
   pw_new <- stats::plogis(ls * (stats::qlogis(pw_base) + (object$wp_slope / max(object$sigma_resid, 1.0)) * dm))
   data.frame(pred_margin_v7 = pm_new, pred_win_v7 = pw_new, delta_margin = dm)
+}
+
+#' Add roof-aware `sportweather` AFL physics features
+#'
+#' Enriches an AFL match data frame with roof-shielded wet-ball severity
+#' (`wet_ball_index`), wind-gust disruption (`wind_disruption`), wet-bulb heat
+#' stress (`heat_stress_c`), aerodynamic carry (`carry_index`), and `roof_closed`
+#' via the shared `sportweather` package. Automatically zeroes rain and wind
+#' effects at Docklands / Marvel Stadium when the retractable roof closes.
+#'
+#' @param df Data frame with AFL venue and weather columns.
+#' @param venue_col Venue column name (default `"venue"`).
+#' @param temp_col Temperature (C) column name (default `"temp_avg"`).
+#' @param rain_col Match rainfall (mm) column name (default `"precipitation_total"`).
+#' @param wind_col Mean wind speed (km/h) column name (default `"wind_avg"`).
+#' @param humidity_col Relative humidity (%) column name (default `"humidity_avg"`).
+#' @param pre_rain_col Optional pre-match 6-hour rainfall (mm) column name.
+#' @return A copy of `df` with `roof_closed`, `wet_ball_index`, `wind_disruption`,
+#'   `heat_stress_c`, and `carry_index` appended.
+#' @export
+add_afl_sportweather_features <- function(df,
+                                          venue_col = "venue",
+                                          temp_col = "temp_avg",
+                                          rain_col = "precipitation_total",
+                                          wind_col = "wind_avg",
+                                          humidity_col = "humidity_avg",
+                                          pre_rain_col = NULL) {
+  if (!requireNamespace("sportweather", quietly = TRUE)) {
+    stop("Package 'sportweather' is required for add_afl_sportweather_features().", call. = FALSE)
+  }
+  out <- df
+  n <- nrow(out)
+  if (n == 0L) return(out)
+
+  get_num <- function(col, default) {
+    if (!is.null(col) && col %in% names(out)) as.numeric(out[[col]]) else rep(default, n)
+  }
+
+  venues <- if (venue_col %in% names(out)) as.character(out[[venue_col]]) else rep(NA_character_, n)
+  vmeta <- sportweather::sw_lookup_venue(venues, sport = "afl")
+  roof_type <- vmeta$roof_type
+  elev <- ifelse(is.finite(vmeta$elevation_m), vmeta$elevation_m, 0.0)
+
+  rain <- get_num(rain_col, 0.0)
+  pre_rain <- if (!is.null(pre_rain_col) && pre_rain_col %in% names(out)) as.numeric(out[[pre_rain_col]]) else rep(0.0, n)
+  temp <- get_num(temp_col, 16.0)
+  wind <- get_num(wind_col, 12.0)
+  rh <- get_num(humidity_col, 65.0)
+
+  closed <- sportweather::sw_is_roof_closed(roof_type, rain)
+  eff_roof <- ifelse(closed, "indoor", roof_type)
+  wb <- sportweather::sw_wet_ball_index(pre_rain_6h_mm = pre_rain, match_rain_mm = rain, roof_type = roof_type)
+  wh <- sportweather::sw_wind_heat_stress(temp_c = temp, rel_humidity = rh, wind_kmh = wind, roof_type = eff_roof)
+  air <- sportweather::sw_air_density_index(temp_c = temp, rel_humidity = rh, elevation_m = elev)
+
+  out$roof_closed <- closed
+  out$wet_ball_index <- wb
+  out$wind_disruption <- wh$wind_disruption
+  out$heat_stress_c <- wh$heat_stress_c
+  out$carry_index <- air$carry_index
+  out
 }

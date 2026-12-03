@@ -88,3 +88,25 @@ test_that("fit_afl_v7_residual_head and predict_afl_v7_residual shift margin and
   expect_equal(pr$pred_margin_v7, pr_s1$pred_margin_v7)
   expect_gt(abs(pr$pred_win_v7[1] - 0.5), abs(pr_s1$pred_win_v7[1] - 0.5))
 })
+
+test_that("add_afl_sportweather_features shields Marvel Stadium / Docklands when roof closes", {
+  skip_if_not_installed("sportweather")
+  df <- data.frame(
+    venue = c("MCG", "Marvel Stadium", "Manuka Oval"),
+    temp_avg = c(14, 14, 14),
+    precipitation_total = c(10, 10, 0),
+    wind_avg = c(36, 36, 15),
+    humidity_avg = c(85, 85, 60),
+    stringsAsFactors = FALSE
+  )
+  out <- add_afl_sportweather_features(df)
+
+  expect_false(out$roof_closed[1])
+  expect_true(out$roof_closed[2])
+  expect_gt(out$wet_ball_index[1], 0.90)
+  expect_equal(out$wet_ball_index[2], 0.0)
+  expect_gt(out$wind_disruption[1], 0.70)
+  expect_equal(out$wind_disruption[2], 0.0)
+  # Canberra Manuka Oval (577m) has higher aerodynamic carry than sea-level MCG
+  expect_gt(out$carry_index[3], out$carry_index[1] + 0.05)
+})
