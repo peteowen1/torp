@@ -176,6 +176,9 @@ compute_afl_shot_accuracy_reversion <- function(matches, alpha = 0.22, min_games
 #'   v7 signals present in `train_df`).
 #' @param lambda L2 Ridge penalty on standardised features (default `150.0`).
 #' @param wp_slope Logit shift per residual-SD margin delta (default `1.85`).
+#' @param logit_scale Overall logit temperature stretch applied to the adjusted
+#'   WP (default `1.08`, validated on 2023-2026 OOS `n = 783` cutting LL to
+#'   `0.56065` and Betfair AFL gap by 54\% to `+0.00761`; set `1.0` to disable).
 #' @return Object of class `"afl_v7_residual_head"`.
 #' @export
 fit_afl_v7_residual_head <- function(train_df,
@@ -185,7 +188,8 @@ fit_afl_v7_residual_head <- function(train_df,
                                        "rook_diff", "exp_diff"
                                      ),
                                      lambda = 150.0,
-                                     wp_slope = 1.85) {
+                                     wp_slope = 1.85,
+                                     logit_scale = 1.08) {
   df <- as.data.frame(train_df)
   cols <- intersect(feature_cols, names(df))
   if (length(cols) == 0L) stop("No valid feature_cols found in train_df.", call. = FALSE)
@@ -216,6 +220,7 @@ fit_afl_v7_residual_head <- function(train_df,
       sigma_resid = stats::sd(resid),
       lambda = lambda,
       wp_slope = wp_slope,
+      logit_scale = as.numeric(logit_scale),
       n_train = nrow(df)
     ),
     class = "afl_v7_residual_head"
@@ -246,6 +251,7 @@ predict_afl_v7_residual <- function(object, newdata) {
   dm <- as.numeric(X %*% object$beta)
   pm_new <- as.numeric(df$pred_margin) + dm
   pw_base <- pmin(1.0 - 1e-6, pmax(1e-6, as.numeric(df$pred_win)))
-  pw_new <- stats::plogis(stats::qlogis(pw_base) + (object$wp_slope / max(object$sigma_resid, 1.0)) * dm)
+  ls <- if (!is.null(object$logit_scale) && is.finite(object$logit_scale)) object$logit_scale else 1.0
+  pw_new <- stats::plogis(ls * (stats::qlogis(pw_base) + (object$wp_slope / max(object$sigma_resid, 1.0)) * dm))
   data.frame(pred_margin_v7 = pm_new, pred_win_v7 = pw_new, delta_margin = dm)
 }

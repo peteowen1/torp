@@ -81,4 +81,10 @@ test_that("fit_afl_v7_residual_head and predict_afl_v7_residual shift margin and
   expect_gt(pr$pred_margin_v7[1], nd$pred_margin[1])
   expect_gt(pr$pred_win_v7[1], nd$pred_win[1])
   expect_true(all(pr$pred_win_v7 > 0 & pr$pred_win_v7 < 1))
+
+  # logit_scale > 1.0 sharpens probabilities away from 0.5 monotonically
+  fit_s1 <- fit_afl_v7_residual_head(df, feature_cols = c("ridge_fast_diff", "rook_diff", "cont4_diff"), lambda = 50, logit_scale = 1.0)
+  pr_s1 <- predict_afl_v7_residual(fit_s1, nd)
+  expect_equal(pr$pred_margin_v7, pr_s1$pred_margin_v7)
+  expect_gt(abs(pr$pred_win_v7[1] - 0.5), abs(pr_s1$pred_win_v7[1] - 0.5))
 })
