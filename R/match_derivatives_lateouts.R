@@ -1,0 +1,144 @@
+#' AFL Late-Out Lineup Snapshot Features & Coherent Derivative Market Pricer
+#'
+#' Computes strictly causal Thursday-to-matchday late-out lineup rating deltas
+#' (targeting the late-season `R17-R24` team-sheet residual gap) and prices
+#' coherent AFL derivative markets (**Line / Handicap**, **Total Points O/U**
+#' with roof-shielded wet-ball suppression, and **1-39 / 40+ Margin Bands**).
+#'
+#' @name match-derivatives-lateouts
+NULL
+
+#' Compute Thursday-to-matchday AFL late-out counts and TORP rating deltas
+#'
+#' Compares an earlier team-sheet snapshot (e.g. Thursday 6:20pm from
+#' [snapshot_afl_lineups()]) against the final matchday lineup to quantify
+#' late outs and net rating loss per team.
+#'
+#' @param initial_lineups Data frame with `match_id`, `team_type` (`"home"` /
+#'   `"away"`), and `player_id`.
+#' @param final_lineups Data frame with the same schema for the later/final
+#'   team sheet.
+#' @param player_ratings Optional data frame with `player_id` and a numeric
+#'   rating column (`torp`, `epr`, or `rating`; default `NULL` counts raw outs).
+#' @return A `data.table` keyed by `match_id` with `home_late_outs`,
+#'   `away_late_outs`, `late_outs_diff`, and (if `player_ratings` supplied)
+#'   `home_late_out_rating_delta`, `away_late_out_rating_delta`,
+#'   `late_out_rating_diff` (positive = home gained relative to away).
+#' @export
+compute_afl_late_out_features <- function(initial_lineups,
+                                          final_lineups,
+                                          player_ratings = NULL) {
+  ini <- data.table::as.data.table(initial_lineups)
+  fin <- data.table::as.data.table(final_lineups)
+  if (nrow(ini) == 0L || nrow(fin) == 0L) {
+    return(data.table::data.table(
+      match_id = character(0L),
+      home_late_outs = integer(0L), away_late_outs = integer(0L),
+      late_outs_diff = integer(0L),
+      home_late_out_rating_delta = numeric(0L),
+      away_late_out_rating_delta = numeric(0L),
+      late_out_rating_diff = numeric(0L)
+    ))
+  }
+
+  rmap <- NULL
+  if (!is.null(player_ratings) && nrow(player_ratings) > 0L) {
+    pr <- data.table::as.data.table(player_ratings)
+    rcol <- intersect(c("torp", "epr", "rating"), names(pr))[1L]
+    if (!is.na(rcol)) {
+      rmap <- stats::setNames(as.numeric(pr[[rcol]]), as.character(pr$player_id))
+    }
+  }
+  lookup_r <- function(pids) {
+    if (is.null(rmap) || length(pids) == 0L) return(0.0)
+    vals <- unname(rmap[as.character(pids)])
+    sum(ifelse(is.finite(vals), vals, 0.0))
+  }
+
+  mids <- intersect(unique(as.character(ini$match_id)), unique(as.character(fin$match_id)))
+  res <- vector("list", length(mids))
+  for (i in seq_along(mids)) {
+    mid <- mids[i]
+    ih <- unique(as.character(ini[as.character(match_id) == mid & tolower(as.character(team_type)) == "home"]$player_id))
+    fh <- unique(as.character(fin[as.character(match_id) == mid & tolower(as.character(team_type)) == "home"]$player_id))
+    ia <- unique(as.character(ini[as.character(match_id) == mid & tolower(as.character(team_type)) == "away"]$player_id))
+    fa <- unique(as.character(fin[as.character(match_id) == mid & tolower(as.character(team_type)) == "away"]$player_id))
+
+    h_out <- setdiff(ih, fh); h_in <- setdiff(fh, ih)
+    a_out <- setdiff(ia, fa); a_in <- setdiff(fa, ia)
+    h_delta <- lookup_r(h_in) - lookup_r(h_out)
+    a_delta <- lookup_r(a_in) - lookup_r(a_out)
+
+    res[[i]] <- data.table::data.table(
+      match_id = mid,
+      home_late_outs = length(h_out),
+      away_late_outs = length(a_out),
+      late_outs_diff = length(h_out) - length(a_out),
+      home_late_out_rating_delta = h_delta,
+      away_late_out_rating_delta = a_delta,
+      late_out_rating_diff = h_delta - a_delta
+    )
+  }
+  data.table::rbindlist(res)
+}
+
+#' Price coherent AFL derivative markets (Line, Total Points, 1-39 / 40+ Bands)
+#'
+#' Converts TORP predicted margin & total points into mutually coherent
+#' probabilities for **Line / Handicap**, **Total Points Over/Under** (with
+#' optional roof-shielded `wet_ball_index` scoring suppression), and **5-way
+#' Margin Bands** (`Home 40+`, `Home 1-39`, `Draw`, `Away 1-39`, `Away 40+`).
+#'
+#' @param pred_margin Numeric vector of expected Home minus Away margin (points).
+#' @param pred_total Numeric vector of expected total match points (default `165`).
+#' @param margin_sd Margin predictive SD (default `33.5`, or heteroscedastic
+#'   output from [fit_afl_margin_dispersion()]).
+#' @param total_sd Total points predictive SD (default `26.0`).
+#' @param line_home Home handicap line to price, e.g. `-12.5` means Home wins by
+#'   `> 12.5` (default `0`).
+#' @param total_line Total points line to price (default `165.5`).
+#' @param wet_ball_index Optional `[0, 1]` wet-ball index from
+#'   [add_afl_sportweather_features()] (suppresses expected total by `18 * wb` pts).
+#' @return A `data.frame` of coherent probabilities with margin bands summing to 1.
+#' @export
+price_afl_derivatives <- function(pred_margin,
+                                  pred_total = 165.0,
+                                  margin_sd = 33.5,
+                                  total_sd = 26.0,
+                                  line_home = 0.0,
+                                  total_line = 165.5,
+                                  wet_ball_index = 0.0) {
+  pm <- as.numeric(pred_margin)
+  n <- length(pm)
+  pt <- rep_len(as.numeric(pred_total), n)
+  msd <- pmax(1.0, rep_len(as.numeric(margin_sd), n))
+  tsd <- pmax(1.0, rep_len(as.numeric(total_sd), n))
+  lh <- rep_len(as.numeric(line_home), n)
+  tl <- rep_len(as.numeric(total_line), n)
+  wb <- pmin(1.0, pmax(0.0, rep_len(ifelse(is.finite(wet_ball_index), as.numeric(wet_ball_index), 0.0), n)))
+
+  # Continuity-corrected integer margin bands: Draw = [-0.5, +0.5], 1-39 = (0.5, 39.5], 40+ = > 39.5
+  p_h40   <- 1.0 - stats::pnorm((39.5 - pm) / msd)
+  p_h1_39 <- stats::pnorm((39.5 - pm) / msd) - stats::pnorm((0.5 - pm) / msd)
+  p_draw  <- stats::pnorm((0.5 - pm) / msd) - stats::pnorm((-0.5 - pm) / msd)
+  p_a1_39 <- stats::pnorm((-0.5 - pm) / msd) - stats::pnorm((-39.5 - pm) / msd)
+  p_a40   <- stats::pnorm((-39.5 - pm) / msd)
+
+  # Line cover: Home + line_home > 0  <=>  margin > -line_home
+  p_line_h <- 1.0 - stats::pnorm((-lh - pm) / msd)
+  # Wet-ball total suppression (roof-shielded via sportweather)
+  adj_tot <- pmax(60.0, pt - 18.0 * wb)
+  p_over_tot <- 1.0 - stats::pnorm((tl - adj_tot) / tsd)
+
+  data.frame(
+    p_home_40plus = p_h40,
+    p_home_1_39 = p_h1_39,
+    p_draw = p_draw,
+    p_away_1_39 = p_a1_39,
+    p_away_40plus = p_a40,
+    p_home_line = p_line_h,
+    adj_pred_total = adj_tot,
+    p_over_total = p_over_tot,
+    p_under_total = 1.0 - p_over_tot
+  )
+}

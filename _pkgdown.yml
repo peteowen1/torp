@@ -188,6 +188,9 @@ reference:
       - fit_afl_v7_residual_head
       - predict_afl_v7_residual
       - add_afl_sportweather_features
+      - match-derivatives-lateouts
+      - compute_afl_late_out_features
+      - price_afl_derivatives
 
   - title: Model Validation
     desc: Evaluate model performance, calibration, and drift
