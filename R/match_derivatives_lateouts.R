@@ -142,3 +142,72 @@ price_afl_derivatives <- function(pred_margin,
     p_under_total = 1.0 - p_over_tot
   )
 }
+
+#' In-Play AFL Quarter-Time xScore-vs-Actual Bayesian Win Probability Updater
+#'
+#' Updates pre-match TORP expected margin and win probability at any match break
+#' (Q1, HT, 3QT) or live elapsed fraction `frac_elapsed` in `[0, 1]`, separating
+#' genuine territorial dominance (`xscore_margin`) from pure kicking luck
+#' (`actual_margin - xscore_margin`). When a team leads purely on fluky
+#' goalkicking accuracy, only the banked scoreboard points carry forward —
+#' remaining-time dominance reverts toward pre-match TORP + xScore pace rather
+#' than extrapolating kicking luck.
+#'
+#' @param pred_margin_pre Pre-match expected Home margin (pts).
+#' @param actual_margin Current scoreboard margin (`home_pts - away_pts`).
+#' @param xscore_margin Optional current expected-score margin
+#'   (`home_xscore - away_xscore`; defaults to `actual_margin`).
+#' @param frac_elapsed Fraction of match elapsed (`0.25` = Q1, `0.50` = HT,
+#'   `0.75` = 3QT, `1.0` = FT).
+#' @param margin_sd_pre Pre-match full-game margin SD (default `33.5`).
+#' @param xscore_update_weight Bayesian weight (`[0, 1]`) placed on observed
+#'   xScore pace vs pre-match TORP prior for remaining quarters (default `0.35`).
+#' @return A `data.frame` with `kicking_luck`, `exp_final_margin`, `rem_sd`,
+#'   and `p_home_win`.
+#' @export
+price_afl_inplay_quarter <- function(pred_margin_pre,
+                                     actual_margin,
+                                     xscore_margin = actual_margin,
+                                     frac_elapsed = 0.5,
+                                     margin_sd_pre = 33.5,
+                                     xscore_update_weight = 0.35) {
+  n <- max(length(pred_margin_pre), length(actual_margin), length(xscore_margin),
+           length(frac_elapsed), length(margin_sd_pre))
+  rep_n <- function(v, def = 0.0) {
+    x <- rep_len(as.numeric(v), n)
+    ifelse(is.finite(x), x, def)
+  }
+  pm0 <- rep_n(pred_margin_pre, 0.0)
+  act <- rep_n(actual_margin, 0.0)
+  xsc <- rep_n(xscore_margin, act)
+  f   <- pmin(1.0, pmax(0.0, rep_n(frac_elapsed, 0.5)))
+  sd0 <- pmax(5.0, rep_n(margin_sd_pre, 33.5))
+  w_x <- pmin(1.0, pmax(0.0, as.numeric(xscore_update_weight)))
+
+  luck <- act - xsc
+  rem_frac <- 1.0 - f
+
+  # Implied full-game pace from observed xScore (clamped when f is tiny)
+  xsc_full_pace <- ifelse(f > 0.05, xsc / pmax(f, 0.15), pm0)
+  w_eff <- w_x * f
+  posterior_full_rate <- (1.0 - w_eff) * pm0 + w_eff * xsc_full_pace
+
+  # Banked actual scoreboard margin + expected remaining margin (zero luck extrapolation!)
+  exp_final <- act + rem_frac * posterior_full_rate
+  rem_sd    <- sd0 * sqrt(pmax(rem_frac, 0.0))
+
+  p_win <- ifelse(
+    rem_frac <= 1e-9,
+    ifelse(act > 0, 1.0, ifelse(act < 0, 0.0, 0.5)),
+    1.0 - stats::pnorm((0.5 - exp_final) / pmax(rem_sd, 1e-6)) +
+      0.5 * (stats::pnorm((0.5 - exp_final) / pmax(rem_sd, 1e-6)) -
+               stats::pnorm((-0.5 - exp_final) / pmax(rem_sd, 1e-6)))
+  )
+
+  data.frame(
+    kicking_luck = luck,
+    exp_final_margin = exp_final,
+    rem_sd = rem_sd,
+    p_home_win = p_win
+  )
+}

@@ -1,0 +1,15 @@
+{
+  "verse": "torp",
+  "domain": "AFL",
+  "champion_version": "TORP GAM + T9b v7 Ridge Residual Head (lam=150, wp_slope=1.85, logit_scale=1.08) + sportweather + Late-Out & In-Play Quarter Updater",
+  "market_free": true,
+  "primary_metric": "OOS 2023-26 (n=783) MAE 26.040 (-0.384), LL 0.56065 (-0.00890), Bits 0.1868; Betfair (n=296) LL 0.53902 (-54% gap, beats BF 2025 by -0.00893)",
+  "market_benchmark": "Betfair Exchange AFL Closing (n=296) & Squiggle Bits",
+  "last_validated_date": "2026-12-04",
+  "frozen_holdout": "2027 AFL season STRICTLY FROZEN",
+  "experiment_log": "../docs/research-experiments-log.md",
+  "known_weaknesses": [
+    "Late season R17-R24 (+0.0328; Thursday team-sheet & injury return timelines)",
+    "Away favourites & heavy favs 0.80+"
+  ]
+}
