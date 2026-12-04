@@ -57,3 +57,23 @@ test_that("price_afl_inplay_quarter separates genuine xScore dominance from kick
   ft <- price_afl_inplay_quarter(0, c(5, -5, 0), frac_elapsed = 1.0)
   expect_equal(ft$p_home_win, c(1.0, 0.0, 0.5))
 })
+
+test_that("predict_afl_total_points shields Marvel Stadium from rain/wind and suppresses outdoor wet totals", {
+  res <- predict_afl_total_points(
+    team_exp_xtot = c(170, 170, 170),
+    venue_par = c(168, 168, 168),
+    venue = c("MCG", "MCG", "Marvel Stadium"),
+    precip_mm = c(0, 8, 8),
+    wind_kmh = c(10, 28, 28),
+    total_line = 165.5
+  )
+  expect_equal(res$is_roof, c(0L, 0L, 1L))
+  expect_equal(res$eff_precip_mm, c(0, 8, 0))
+  expect_equal(res$eff_wind_kmh, c(10, 28, 0))
+  # Outdoor rain + wind suppresses expected total strongly (>20 pts vs dry MCG)
+  expect_lt(res$pred_total[2], res$pred_total[1] - 20.0)
+  expect_lt(res$p_over_total[2], res$p_over_total[1])
+  # Marvel roof shields the exact same storm -> stays near dry MCG total!
+  expect_gt(res$pred_total[3], res$pred_total[2] + 20.0)
+  expect_equal(res$p_over_total + res$p_under_total, c(1, 1, 1), tolerance = 1e-12)
+})

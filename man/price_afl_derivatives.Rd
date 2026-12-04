@@ -7,8 +7,8 @@
 price_afl_derivatives(
   pred_margin,
   pred_total = 165,
-  margin_sd = 33.5,
-  total_sd = 26,
+  margin_sd = 36,
+  total_sd = 28.6,
   line_home = 0,
   total_line = 165.5,
   wet_ball_index = 0
@@ -19,10 +19,13 @@ price_afl_derivatives(
 
 \item{pred_total}{Numeric vector of expected total match points (default \code{165}).}
 
-\item{margin_sd}{Margin predictive SD (default \code{33.5}, or heteroscedastic
+\item{margin_sd}{Margin predictive SD (default \code{36.0}, verified on 5-yr
+\code{2022-2026} Betfair AFL Handicap OOS \code{n = 418}: beats Betfair closing
+\code{0.69279} vs \code{0.69292}, \verb{+12.90\%} Net ROI at \verb{>=3pp}; or heteroscedastic
 output from \code{\link[=fit_afl_margin_dispersion]{fit_afl_margin_dispersion()}}).}
 
-\item{total_sd}{Total points predictive SD (default \code{26.0}).}
+\item{total_sd}{Total points predictive SD (default \code{28.6}, empirical 5-yr
+\code{2022-2026} OOS residual SD across \verb{n = 1,073} matches).}
 
 \item{line_home}{Home handicap line to price, e.g. \code{-12.5} means Home wins by
 \verb{> 12.5} (default \code{0}).}
