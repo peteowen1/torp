@@ -178,6 +178,16 @@ reference:
       - head_to_head
       - print.torp_head_to_head
       - build_matchup_table
+      - match-v6-heteroscedastic
+      - fit_afl_margin_dispersion
+      - predict_afl_wp_hetero
+      - fit_afl_ridge_xscore
+      - match-v7-features
+      - compute_afl_lineup_continuity
+      - compute_afl_shot_accuracy_reversion
+      - fit_afl_v7_residual_head
+      - predict_afl_v7_residual
+      - add_afl_sportweather_features
 
   - title: Model Validation
     desc: Evaluate model performance, calibration, and drift

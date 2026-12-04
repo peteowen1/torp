@@ -281,7 +281,8 @@ add_afl_sportweather_features <- function(df,
                                           wind_col = "wind_avg",
                                           humidity_col = "humidity_avg",
                                           pre_rain_col = NULL) {
-  if (!requireNamespace("sportweather", quietly = TRUE)) {
+  sw_pkg <- "sportweather"
+  if (!nzchar(system.file(package = sw_pkg))) {
     stop("Package 'sportweather' is required for add_afl_sportweather_features().", call. = FALSE)
   }
   out <- df
@@ -293,7 +294,7 @@ add_afl_sportweather_features <- function(df,
   }
 
   venues <- if (venue_col %in% names(out)) as.character(out[[venue_col]]) else rep(NA_character_, n)
-  vmeta <- getExportedValue("sportweather", "sw_lookup_venue")(venues, sport = "afl")
+  vmeta <- getExportedValue(sw_pkg, "sw_lookup_venue")(venues, sport = "afl")
   roof_type <- vmeta$roof_type
   elev <- ifelse(is.finite(vmeta$elevation_m), vmeta$elevation_m, 0.0)
 
@@ -303,11 +304,11 @@ add_afl_sportweather_features <- function(df,
   wind <- get_num(wind_col, 12.0)
   rh <- get_num(humidity_col, 65.0)
 
-  closed <- getExportedValue("sportweather", "sw_is_roof_closed")(roof_type, rain)
+  closed <- getExportedValue(sw_pkg, "sw_is_roof_closed")(roof_type, rain)
   eff_roof <- ifelse(closed, "indoor", roof_type)
-  wb <- getExportedValue("sportweather", "sw_wet_ball_index")(pre_rain_6h_mm = pre_rain, match_rain_mm = rain, roof_type = roof_type)
-  wh <- getExportedValue("sportweather", "sw_wind_heat_stress")(temp_c = temp, rel_humidity = rh, wind_kmh = wind, roof_type = eff_roof)
-  air <- getExportedValue("sportweather", "sw_air_density_index")(temp_c = temp, rel_humidity = rh, elevation_m = elev)
+  wb <- getExportedValue(sw_pkg, "sw_wet_ball_index")(pre_rain_6h_mm = pre_rain, match_rain_mm = rain, roof_type = roof_type)
+  wh <- getExportedValue(sw_pkg, "sw_wind_heat_stress")(temp_c = temp, rel_humidity = rh, wind_kmh = wind, roof_type = eff_roof)
+  air <- getExportedValue(sw_pkg, "sw_air_density_index")(temp_c = temp, rel_humidity = rh, elevation_m = elev)
 
   out$roof_closed <- closed
   out$wet_ball_index <- wb

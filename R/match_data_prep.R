@@ -584,12 +584,13 @@
     )
 
   all_hourly <- list()
-  use_sw <- requireNamespace("sportweather", quietly = TRUE)
+  sw_pkg <- "sportweather"
+  use_sw <- nzchar(system.file(package = sw_pkg))
   for (i in seq_len(nrow(venue_dates))) {
     vd <- venue_dates[i, ]
     hourly <- tryCatch({
       if (use_sw) {
-        sw_h <- getExportedValue("sportweather", "sw_fetch_hourly")(
+        sw_h <- getExportedValue(sw_pkg, "sw_fetch_hourly")(
           lat = vd$Latitude, lon = vd$Longitude,
           start_date = vd$min_date, end_date = vd$max_date,
           mode = "forecast", cache_dir = NULL
