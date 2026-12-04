@@ -589,7 +589,7 @@
     vd <- venue_dates[i, ]
     hourly <- tryCatch({
       if (use_sw) {
-        sw_h <- sportweather::sw_fetch_hourly(
+        sw_h <- getExportedValue("sportweather", "sw_fetch_hourly")(
           lat = vd$Latitude, lon = vd$Longitude,
           start_date = vd$min_date, end_date = vd$max_date,
           mode = "forecast", cache_dir = NULL
