@@ -191,6 +191,7 @@ reference:
       - match-derivatives-lateouts
       - compute_afl_late_out_features
       - price_afl_derivatives
+      - price_afl_inplay_quarter
 
   - title: Model Validation
     desc: Evaluate model performance, calibration, and drift

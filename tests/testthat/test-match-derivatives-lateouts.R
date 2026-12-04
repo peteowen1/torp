@@ -32,3 +32,28 @@ test_that("price_afl_derivatives conserves margin band probabilities and respond
   expect_lt(d$adj_pred_total[2], d$adj_pred_total[1])
   expect_lt(d$p_over_total[2], d$p_over_total[1])
 })
+
+test_that("price_afl_inplay_quarter separates genuine xScore dominance from kicking luck", {
+  # Both teams lead by +18 at HT (pre-match equal 0), but Case 1 dominates xScore (+18)
+  # while Case 2 leads purely on kicking luck (xScore = -4 -> kicking_luck = +22)
+  ip <- price_afl_inplay_quarter(
+    pred_margin_pre = c(0, 0),
+    actual_margin   = c(18, 18),
+    xscore_margin   = c(18, -4),
+    frac_elapsed    = c(0.5, 0.5)
+  )
+  expect_equal(ip$kicking_luck, c(0, 22))
+  expect_gt(ip$exp_final_margin[1], ip$exp_final_margin[2])
+  expect_gt(ip$p_home_win[1], ip$p_home_win[2])
+  # Orientation symmetry
+  ip_sym <- price_afl_inplay_quarter(
+    pred_margin_pre = c(10, -10),
+    actual_margin   = c(12, -12),
+    xscore_margin   = c(6, -6),
+    frac_elapsed    = c(0.5, 0.5)
+  )
+  expect_equal(ip_sym$p_home_win[1], 1 - ip_sym$p_home_win[2], tolerance = 1e-12)
+  # Terminal FT bounds
+  ft <- price_afl_inplay_quarter(0, c(5, -5, 0), frac_elapsed = 1.0)
+  expect_equal(ft$p_home_win, c(1.0, 0.0, 0.5))
+})
