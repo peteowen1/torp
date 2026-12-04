@@ -584,28 +584,46 @@
     )
 
   all_hourly <- list()
+  sw_pkg <- "sportweather"
+  use_sw <- nzchar(system.file(package = sw_pkg))
   for (i in seq_len(nrow(venue_dates))) {
     vd <- venue_dates[i, ]
     hourly <- tryCatch({
-      resp <- httr2::request("https://api.open-meteo.com/v1/forecast") |>
-        httr2::req_url_query(
-          latitude = vd$Latitude, longitude = vd$Longitude,
-          start_date = format(vd$min_date, "%Y-%m-%d"),
-          end_date = format(vd$max_date, "%Y-%m-%d"),
-          hourly = "temperature_2m,precipitation,wind_speed_10m,relative_humidity_2m",
-          timezone = "UTC"
-        ) |>
-        httr2::req_retry(max_tries = 3, backoff = ~ 2) |>
-        httr2::req_perform() |>
-        httr2::resp_body_json()
-      tibble::tibble(
-        time = as.POSIXct(unlist(resp$hourly$time), format = "%Y-%m-%dT%H:%M", tz = "UTC"),
-        temperature_2m = as.numeric(unlist(resp$hourly$temperature_2m)),
-        precipitation = as.numeric(unlist(resp$hourly$precipitation)),
-        wind_speed_10m = as.numeric(unlist(resp$hourly$wind_speed_10m)),
-        relative_humidity_2m = as.numeric(unlist(resp$hourly$relative_humidity_2m)),
-        venue = vd$venue
-      )
+      if (use_sw) {
+        sw_h <- getExportedValue(sw_pkg, "sw_fetch_hourly")(
+          lat = vd$Latitude, lon = vd$Longitude,
+          start_date = vd$min_date, end_date = vd$max_date,
+          mode = "forecast", cache_dir = NULL
+        )
+        if (nrow(sw_h) == 0L) NULL else tibble::tibble(
+          time = sw_h$time,
+          temperature_2m = sw_h$temp_c,
+          precipitation = sw_h$rain_mm,
+          wind_speed_10m = sw_h$wind_kmh,
+          relative_humidity_2m = sw_h$humidity,
+          venue = vd$venue
+        )
+      } else {
+        resp <- httr2::request("https://api.open-meteo.com/v1/forecast") |>
+          httr2::req_url_query(
+            latitude = vd$Latitude, longitude = vd$Longitude,
+            start_date = format(vd$min_date, "%Y-%m-%d"),
+            end_date = format(vd$max_date, "%Y-%m-%d"),
+            hourly = "temperature_2m,precipitation,wind_speed_10m,relative_humidity_2m",
+            timezone = "UTC"
+          ) |>
+          httr2::req_retry(max_tries = 3, backoff = ~ 2) |>
+          httr2::req_perform() |>
+          httr2::resp_body_json()
+        tibble::tibble(
+          time = as.POSIXct(unlist(resp$hourly$time), format = "%Y-%m-%dT%H:%M", tz = "UTC"),
+          temperature_2m = as.numeric(unlist(resp$hourly$temperature_2m)),
+          precipitation = as.numeric(unlist(resp$hourly$precipitation)),
+          wind_speed_10m = as.numeric(unlist(resp$hourly$wind_speed_10m)),
+          relative_humidity_2m = as.numeric(unlist(resp$hourly$relative_humidity_2m)),
+          venue = vd$venue
+        )
+      }
     }, error = function(e) {
       cli::cli_warn("Forecast failed for {vd$venue}: {conditionMessage(e)}")
       NULL

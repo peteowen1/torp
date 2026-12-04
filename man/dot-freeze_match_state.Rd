@@ -4,13 +4,17 @@
 \alias{.freeze_match_state}
 \title{Build one real pipeline-equivalent match-model state, frozen for reuse}
 \usage{
-.freeze_match_state(season = NULL, week = NULL)
+.freeze_match_state(season = NULL, week = NULL, prebuilt = NULL)
 }
 \arguments{
 \item{season}{Season year (default: current via \code{get_afl_season()})}
 
 \item{week}{Round number used for the roster/injury-adjusted snapshot
 (default: next round via \code{get_afl_week("next")})}
+
+\item{prebuilt}{Optional state saved by \code{.save_match_state_handoff()}
+and returned by \code{.load_match_state_handoff()}. When given, no models
+are fitted and its own margin calibration is used.}
 }
 \value{
 A list with \code{team_mdl_df} (fully featured + blended +

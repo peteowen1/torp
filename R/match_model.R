@@ -840,6 +840,10 @@ build_prediction_state <- function(week = NULL, weeks = NULL, season = NULL,
       all_grounds       = all_grounds,
       gam_result        = gam_result,
       xgb_result        = xgb_result,
+      # The sidecar team_mdl_df$pred_score_diff was calibrated with. Carried so
+      # a caller that reuses this state (the matchup step's hand-over) scores
+      # with the same one, not whatever is on the release by then.
+      margin_calib      = margin_calib,
       validation_errors = validation_errors,
       pipeline_start    = .pipeline_start
     )
@@ -1067,15 +1071,23 @@ build_prediction_state <- function(week = NULL, weeks = NULL, season = NULL,
   team_mdl_df <- gam_result$data
 
   # Train XGBoost & Blend ----
-  xgb_result <- tryCatch({
-    cli::cli_h2("Training XGBoost models")
-    res <- .train_match_xgb(team_mdl_df)
-    team_mdl_df <- res$data
-    res
-  }, error = function(e) {
-    cli::cli_warn("XGBoost training failed ({conditionMessage(e)}), using GAM-only predictions")
-    NULL
-  })
+  # Skip expensive 5-stage OOF XGBoost training when MATCH_BLEND_WEIGHT >= 1.0
+  # (pure GAM mode: XGBoost gets zero blend weight, saving ~50-65% wall time
+  # with bit-identical predictions).
+  if (isTRUE(MATCH_BLEND_WEIGHT >= 1.0)) {
+    cli::cli_inform("MATCH_BLEND_WEIGHT = {MATCH_BLEND_WEIGHT}; skipping unused XGBoost training (pure GAM mode)")
+    xgb_result <- NULL
+  } else {
+    xgb_result <- tryCatch({
+      cli::cli_h2("Training XGBoost models")
+      res <- .train_match_xgb(team_mdl_df)
+      team_mdl_df <- res$data
+      res
+    }, error = function(e) {
+      cli::cli_warn("XGBoost training failed ({conditionMessage(e)}), using GAM-only predictions")
+      NULL
+    })
+  }
 
   # Blend GAM + XGBoost if XGBoost succeeded. The bare pred_* columns hold
   # the final values used downstream; gam_pred_* and xgb_pred_* remain on
@@ -1234,6 +1246,11 @@ run_predictions_pipeline <- function(week = NULL, weeks = NULL, season = NULL) {
       validation_errors = state$validation_errors
     )))
   }
+
+  # Saved before the uploads so the matchup step of the same workflow run can
+  # reuse this state and skip a second fit. No-op unless
+  # TORP_MATCH_STATE_HANDOFF is set; never throws (R/match_state_handoff.R).
+  .save_match_state_handoff(state)
 
 
   # Upload ----
