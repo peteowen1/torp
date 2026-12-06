@@ -3,18 +3,29 @@
  "doc_path": ".github/pipeline/PIPELINE.md",
  "title": "torp CI pipeline",
  "about": "What torp's daily GitHub Actions run does, in order, and how long each part takes: it recomputes the player and team ratings from the data torpdata has just released, publishes them, then builds and publishes the AFL match predictions. When it finishes it starts torpdata's Build blog data run, which puts the results on the site's data store. This guide lives in .github/pipeline/ because the repo's docs/ folder is ignored by git (it holds the pkgdown website build).",
- "newest_run_utc": "2026-11-28T05:04:37Z",
- "newest_run_sydney": "28 Nov 2026, 4:04pm",
+ "newest_run_utc": "2026-12-02T13:37:37Z",
+ "newest_run_sydney": "3 Dec 2026, 12:37am",
  "pipelines": [
   {
    "name": "Daily ratings and predictions",
    "workflow": "daily-ratings-predictions.yml",
    "about": "Three jobs one after the other: offseason-gate, compute-ratings, then build-predictions. The gate (merged to main 25 Nov 2026, torp#325) skips the two R jobs on scheduled runs when no match is near; each R job installs R first. Runs counted are successful ones on the main branch where both R jobs succeeded and the run took over 10 minutes, so they predate the gate, which is why it is listed below as optional.",
    "triggers": "In practice the four weekly pre-game schedule runs, so predictions use the published team lists: Thursday and Friday at 5pm and Saturday and Sunday at 11am, Sydney summer time; all five runs counted here were schedule runs. Also started by torpdata's Daily Data Release, which sends the ratings-trigger event after a real data release (within hours of a match ending), and by hand with Run workflow (inputs: force, week_override, seasons). When build-predictions succeeds it sends the blog-trigger event to torpdata, which starts torpdata's Build blog data run (see torpdata's guide). The two runs are not stitched together here.",
-   "median_s": 1161.0,
+   "median_s": 1143.0,
    "min_s": 1072.0,
    "max_s": 1629.0,
    "runs": [
+    {
+     "id": 46893496398,
+     "url": "https://github.com/peteowen1/torp/actions/runs/46893496398",
+     "event": "repository_dispatch",
+     "branch": "main",
+     "title": "ratings-trigger",
+     "started_utc": "2026-12-02T13:37:37Z",
+     "started_sydney": "3 Dec 2026, 12:37am",
+     "wall_s": 1117.0,
+     "queued_s": 2.0
+    },
     {
      "id": 46110345237,
      "url": "https://github.com/peteowen1/torp/actions/runs/46110345237",
@@ -58,17 +69,6 @@
      "started_sydney": "21 Nov 2026, 3:20pm",
      "wall_s": 1161.0,
      "queued_s": 2.0
-    },
-    {
-     "id": 44754544878,
-     "url": "https://github.com/peteowen1/torp/actions/runs/44754544878",
-     "event": "schedule",
-     "branch": "main",
-     "title": "Daily Ratings & Predictions",
-     "started_utc": "2026-11-20T14:33:12Z",
-     "started_sydney": "21 Nov 2026, 1:33am",
-     "wall_s": 1196.0,
-     "queued_s": 3.0
     }
    ],
    "jobs": [
@@ -76,22 +76,22 @@
      "name": "offseason-gate",
      "about": "On scheduled runs asks whether any match starts in the next 14 days or finished since the last ratings upload, and skips the two jobs below if not",
      "legs": 1,
-     "median_s": 3.5,
+     "median_s": 4.0,
      "min_s": 3.0,
      "max_s": 4.0,
-     "leg_median_s": 3.5,
-     "slowest_leg_median_s": 3.5,
-     "runs_seen": 2,
+     "leg_median_s": 4.0,
+     "slowest_leg_median_s": 4.0,
+     "runs_seen": 3,
      "steps": [
       {
        "name": "Set up job",
        "about": "GitHub starts the machine and downloads the actions this job uses",
        "source": "builtin",
-       "median_s": 2.5,
+       "median_s": 3.0,
        "min_s": 2.0,
        "max_s": 3.0,
-       "n": 2,
-       "of": 2
+       "n": 3,
+       "of": 3
       },
       {
        "name": "Complete job",
@@ -100,8 +100,8 @@
        "median_s": 0.0,
        "min_s": 0.0,
        "max_s": 0.0,
-       "n": 2,
-       "of": 2
+       "n": 3,
+       "of": 3
       }
      ],
      "stages": {},
@@ -113,7 +113,7 @@
      "about": "Rebuilds the player stat ratings, then computes the TORP ratings (player game data, EPR, team ratings, player game and season ratings, PSR) and uploads them to the torpdata releases",
      "legs": 1,
      "median_s": 580.0,
-     "min_s": 506.0,
+     "min_s": 305.0,
      "max_s": 1049.0,
      "leg_median_s": 580.0,
      "slowest_leg_median_s": 580.0,
@@ -143,9 +143,9 @@
        "name": "Setup R",
        "about": "Installs R 4.4.0",
        "source": "config",
-       "median_s": 37.0,
+       "median_s": 39.0,
        "min_s": 26.0,
-       "max_s": 41.0,
+       "max_s": 140.0,
        "n": 5,
        "of": 5
       },
@@ -153,9 +153,9 @@
        "name": "Setup R dependencies",
        "about": "Installs the R packages torp needs (from a cache when it can)",
        "source": "config",
-       "median_s": 56.0,
+       "median_s": 63.0,
        "min_s": 48.0,
-       "max_s": 63.0,
+       "max_s": 149.0,
        "n": 5,
        "of": 5
       },
@@ -163,20 +163,20 @@
        "name": "Rebuild stat ratings",
        "about": "Runs three scripts in data-raw/06-stat-ratings/: collects every player's per-match stats and adjusts them for the opponent, estimates each player's stat ratings round by round, and uploads the stat ratings to the torpdata release (skipped when torpdata reports a team-only release)",
        "source": "config",
-       "median_s": 141.0,
+       "median_s": 140.0,
        "min_s": 114.0,
        "max_s": 152.0,
-       "n": 5,
+       "n": 4,
        "of": 5
       },
       {
        "name": "Compute TORP ratings",
        "about": "Runs data-raw/03-ratings/run_ratings_pipeline.R: player game data, EPR ratings for the current season, team ratings, player game and season ratings, then PSR for the men's and the women's (AFLW) competitions; each stage uploads to the torpdata releases (skipped when torpdata reports a team-only release)",
        "source": "config",
-       "median_s": 335.0,
+       "median_s": 335.5,
        "min_s": 300.0,
        "max_s": 774.0,
-       "n": 5,
+       "n": 4,
        "of": 5
       },
       {
@@ -203,7 +203,7 @@
        "name": "Post Setup R dependencies",
        "about": "Clean-up for an earlier step (saves caches, removes credentials)",
        "source": "builtin",
-       "median_s": 4.0,
+       "median_s": 5.0,
        "min_s": 4.0,
        "max_s": 5.0,
        "n": 5,
@@ -213,7 +213,7 @@
        "name": "Post Checkout repository",
        "about": "Clean-up for an earlier step (saves caches, removes credentials)",
        "source": "builtin",
-       "median_s": 1.0,
+       "median_s": 0.0,
        "min_s": 0.0,
        "max_s": 1.0,
        "n": 5,
@@ -234,103 +234,103 @@
       "Rebuild stat ratings, in order": [
        {
         "name": "Loading data",
-        "median_s": 62.450683,
+        "median_s": 55.220026000000004,
         "min_s": 43.098002,
         "max_s": 65.554067,
-        "n": 5
+        "n": 4
        },
        {
         "name": "Preparing stat rating data",
-        "median_s": 1.116843,
+        "median_s": 1.11307,
         "min_s": 1.095223,
         "max_s": 1.144448,
-        "n": 5
+        "n": 4
        },
        {
         "name": "Opponent-adjusting per-game stats",
-        "median_s": 24.041355,
+        "median_s": 23.105224,
         "min_s": 21.42437,
         "max_s": 26.895545,
-        "n": 5
+        "n": 4
        },
        {
         "name": "Loading stat rating data",
-        "median_s": 1.97822,
+        "median_s": 1.9950135000000002,
         "min_s": 1.488761,
         "max_s": 3.025541,
-        "n": 5
+        "n": 4
        },
        {
         "name": "Estimating stat ratings by round",
-        "median_s": 22.555462,
+        "median_s": 22.5991775,
         "min_s": 21.343962,
         "max_s": 23.832366,
-        "n": 5
+        "n": 4
        },
        {
         "name": "Combining results",
-        "median_s": 10.880663,
+        "median_s": 10.485295,
         "min_s": 9.78593,
         "max_s": 11.696648,
-        "n": 5
+        "n": 4
        },
        {
         "name": "Loading computed stat ratings",
-        "median_s": 3.977125,
+        "median_s": 4.0732165,
         "min_s": 3.793666,
         "max_s": 4.498174,
-        "n": 5
+        "n": 4
        },
        {
         "name": "Exporting to torpdata",
-        "median_s": 7.092107,
+        "median_s": 6.77955,
         "min_s": 6.043753,
         "max_s": 39.982743,
-        "n": 5
+        "n": 4
        }
       ],
       "Stages of run_ratings_pipeline.R": [
        {
         "name": "Stage 2: Build Player Game Data",
-        "median_s": 63.924741,
+        "median_s": 68.84855999999999,
         "min_s": 63.221722,
         "max_s": 373.643612,
-        "n": 5
+        "n": 4
        },
        {
         "name": "Stage 3: Compute EPR Ratings",
-        "median_s": 57.94643,
+        "median_s": 59.143443,
         "min_s": 44.265787,
         "max_s": 72.310353,
-        "n": 5
+        "n": 4
        },
        {
         "name": "Stage 4: Compute Team Ratings",
-        "median_s": 9.40187,
+        "median_s": 9.3182075,
         "min_s": 7.798472,
-        "max_s": 10.325543,
-        "n": 5
+        "max_s": 9.460101,
+        "n": 4
        },
        {
         "name": "Stage 5: Player Game & Season Ratings",
-        "median_s": 22.4397,
+        "median_s": 22.424388999999998,
         "min_s": 20.127806,
         "max_s": 141.628124,
-        "n": 5
+        "n": 4
        },
        {
         "name": "Stage 6: Compute & Release PSR",
-        "median_s": 51.671209,
+        "median_s": 50.921091,
         "min_s": 42.948247,
         "max_s": 52.604631,
-        "n": 5
+        "n": 4
        },
        {
         "name": "Stage 7: Compute & Release AFLW PSR",
-        "median_s": 123.637587,
+        "median_s": 123.31868,
         "min_s": 102.258341,
         "max_s": 128.357718,
-        "n": 5
+        "n": 4
        }
       ]
      },
@@ -361,7 +361,7 @@
      "legs": 1,
      "median_s": 570.0,
      "min_s": 545.0,
-     "max_s": 610.0,
+     "max_s": 804.0,
      "leg_median_s": 570.0,
      "slowest_leg_median_s": 570.0,
      "runs_seen": 5,
@@ -392,7 +392,7 @@
        "source": "config",
        "median_s": 31.0,
        "min_s": 24.0,
-       "max_s": 60.0,
+       "max_s": 114.0,
        "n": 5,
        "of": 5
       },
@@ -402,7 +402,7 @@
        "source": "config",
        "median_s": 53.0,
        "min_s": 47.0,
-       "max_s": 56.0,
+       "max_s": 197.0,
        "n": 5,
        "of": 5
       },
@@ -412,7 +412,7 @@
        "source": "config",
        "median_s": 461.0,
        "min_s": 446.0,
-       "max_s": 506.0,
+       "max_s": 474.0,
        "n": 5,
        "of": 5
       },
@@ -422,7 +422,7 @@
        "source": "config",
        "median_s": 4.0,
        "min_s": 3.0,
-       "max_s": 5.0,
+       "max_s": 4.0,
        "n": 5,
        "of": 5
       },
@@ -430,7 +430,7 @@
        "name": "Get prediction info",
        "about": "Reads the current season and the next week to predict",
        "source": "config",
-       "median_s": 4.0,
+       "median_s": 3.0,
        "min_s": 3.0,
        "max_s": 4.0,
        "n": 5,
@@ -450,7 +450,7 @@
        "name": "Dispatch blog data build to torpdata",
        "about": "Sends the blog-trigger event to the torpdata repository, which starts its Build blog data run",
        "source": "config",
-       "median_s": 0.0,
+       "median_s": 1.0,
        "min_s": 0.0,
        "max_s": 1.0,
        "n": 5,
@@ -460,9 +460,9 @@
        "name": "Post Setup R dependencies",
        "about": "Clean-up for an earlier step (saves caches, removes credentials)",
        "source": "builtin",
-       "median_s": 4.0,
+       "median_s": 3.0,
        "min_s": 0.0,
-       "max_s": 5.0,
+       "max_s": 4.0,
        "n": 5,
        "of": 5
       },
@@ -493,91 +493,91 @@
         "name": "Loading data",
         "median_s": 38.047486,
         "min_s": 35.996985,
-        "max_s": 51.38984,
+        "max_s": 43.797261,
         "n": 5
        },
        {
         "name": "Building fixture features",
         "median_s": 0.072327,
         "min_s": 0.055511,
-        "max_s": 0.356208,
+        "max_s": 0.086006,
         "n": 5
        },
        {
         "name": "Loading PSR",
-        "median_s": 7.100152,
-        "min_s": 7.010949,
+        "median_s": 7.051651,
+        "min_s": 6.724769,
         "max_s": 7.370385,
         "n": 5
        },
        {
         "name": "Processing lineups",
-        "median_s": 4.125347,
-        "min_s": 3.823256,
-        "max_s": 4.967516,
+        "median_s": 4.10181,
+        "min_s": 3.232949,
+        "max_s": 4.160425,
         "n": 5
        },
        {
         "name": "Computing features",
-        "median_s": 0.124941,
-        "min_s": 0.118071,
-        "max_s": 0.16579,
+        "median_s": 0.121001,
+        "min_s": 0.112779,
+        "max_s": 0.144894,
         "n": 5
        },
        {
         "name": "Loading injuries",
         "median_s": 27.176191,
         "min_s": 26.153445,
-        "max_s": 30.040764,
+        "max_s": 28.979624,
         "n": 5
        },
        {
         "name": "Loading weather",
-        "median_s": 1.31754,
+        "median_s": 1.390909,
         "min_s": 0.995355,
-        "max_s": 1.564526,
+        "max_s": 1.929224,
         "n": 5
        },
        {
         "name": "Building model dataset",
-        "median_s": 0.159911,
-        "min_s": 0.150085,
-        "max_s": 0.204494,
+        "median_s": 0.156889,
+        "min_s": 0.138616,
+        "max_s": 0.166235,
         "n": 5
        },
        {
         "name": "Training GAM models on completed matches",
-        "median_s": 174.344343,
+        "median_s": 173.338583,
         "min_s": 166.368111,
-        "max_s": 183.662414,
+        "max_s": 175.912712,
         "n": 5
        },
        {
         "name": "Training XGBoost models",
         "median_s": 3.541729,
         "min_s": 3.264264,
-        "max_s": 4.090476,
+        "max_s": 3.913661,
         "n": 5
        },
        {
         "name": "Generating predictions",
-        "median_s": 0.793668,
+        "median_s": 0.931535,
         "min_s": 0.636181,
-        "max_s": 1.027673,
+        "max_s": 1.124468,
         "n": 5
        },
        {
         "name": "Validating predictions",
-        "median_s": 0.003422,
-        "min_s": 0.002964,
-        "max_s": 0.004765,
+        "median_s": 0.003326,
+        "min_s": 0.002442,
+        "max_s": 0.003539,
         "n": 5
        },
        {
         "name": "Uploading predictions",
         "median_s": 201.309694,
         "min_s": 194.186462,
-        "max_s": 215.881903,
+        "max_s": 208.401887,
         "n": 5
        }
       ]
@@ -607,7 +607,7 @@
      "jobs": [
       "offseason-gate"
      ],
-     "median_s": 3.5,
+     "median_s": 4.0,
      "min_s": 3.0,
      "max_s": 4.0,
      "slowest": "offseason-gate",
@@ -618,7 +618,7 @@
       "compute-ratings"
      ],
      "median_s": 580.0,
-     "min_s": 506.0,
+     "min_s": 305.0,
      "max_s": 1049.0,
      "slowest": "compute-ratings",
      "parallel": false
@@ -629,7 +629,7 @@
      ],
      "median_s": 570.0,
      "min_s": 545.0,
-     "max_s": 610.0,
+     "max_s": 804.0,
      "slowest": "build-predictions",
      "parallel": false
     }
@@ -650,19 +650,19 @@
      "job": "compute-ratings",
      "step": "Compute TORP ratings",
      "about": "Runs data-raw/03-ratings/run_ratings_pipeline.R: player game data, EPR ratings for the current season, team ratings, player game and season ratings, then PSR for the men's and the women's (AFLW) competitions; each stage uploads to the torpdata releases (skipped when torpdata reports a team-only release)",
-     "median_s": 335.0
+     "median_s": 335.5
     },
     {
      "job": "compute-ratings",
      "step": "Rebuild stat ratings",
      "about": "Runs three scripts in data-raw/06-stat-ratings/: collects every player's per-match stats and adjusts them for the opponent, estimates each player's stat ratings round by round, and uploads the stat ratings to the torpdata release (skipped when torpdata reports a team-only release)",
-     "median_s": 141.0
+     "median_s": 140.0
     },
     {
      "job": "compute-ratings",
      "step": "Setup R dependencies",
      "about": "Installs the R packages torp needs (from a cache when it can)",
-     "median_s": 56.0
+     "median_s": 63.0
     },
     {
      "job": "build-predictions",
