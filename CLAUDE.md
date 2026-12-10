@@ -4,11 +4,6 @@ Core AFL analytics package: EP/WP/xG models, TORP/EPR/PSR player ratings, match 
 
 See [`ARCHITECTURE.md`](ARCHITECTURE.md) for full pipeline and module details. For the verse-level overview and cross-repo workflows, see `../CLAUDE.md`.
 
-**WSL/Bash workaround**: `arrow` segfaults under Git Bash R. Run via PowerShell wrapper:
-```bash
-powershell.exe -Command 'Rscript "path/to/script.R"'
-```
-
 ## Code Organization
 
 The package is large; run `ls R/*.R | wc -l` and `grep -c '^export' NAMESPACE`
@@ -213,7 +208,7 @@ The short version, because getting this wrong has cost real MAE more than once:
 
 - **Every new exported function MUST be added to `_pkgdown.yml`'s `reference:` index** — `pkgdown::check_pkgdown()` runs in `test-package.yml` (not `pkgdown.yml`, which just deploys) and fails the build otherwise (bit on 2026-07-21: #111, fixed by PR #112).
 - **EP must be trained before WP** — WP uses EP predictions as features. Same for live variants.
-- **Arrow + Git Bash R = segfault** — wrap in PowerShell (see top of file).
+- **Arrow + Git Bash R = segfault**: run R as `powershell.exe -Command 'Rscript "path/to/script.R"'` (global `~/.claude/CLAUDE.md`, Windows Gotchas).
 - **Weather imputation** — `add_weather_to_preds()` uses median imputation for missing weather; the `total_xpoints` GAM expects this neutral fallback rather than NA.
 - **Shot distance (fixed)** — `add_shot_geometry_variables()` folds negative x onto the attacked end (`goal_x_near`; test in `test-clean-pbp-pipeline.R`), so the published `shots.parquet` distance is correct: to the goal line in front of the mouth, otherwise to the nearer post. inthegame-blog now shows that published distance as is (its client-side override was removed 2026-11-04, inthegame-blog#1129) and its fallback recompute uses the same definition, so changing the definition here changes what the site shows.
 - **Team name canonicalisation** — `save_to_release()` calls `.normalise_team_values()` before write; outside that path you may see raw API names (Footscray, GWS) vs full names (Western Bulldogs, GWS Giants). Use `AFL_TEAM_ALIASES` to translate.
@@ -222,16 +217,9 @@ The short version, because getting this wrong has cost real MAE more than once:
 
 ## Tests
 
-113 test files in `tests/testthat/` (2026-09-27; run `ls tests/testthat/*.R | wc -l` for the current count). Key ones:
-- `test-load_torp_data.R` — loader contracts
-- `test-add-model-variables.R` — EP/WP/xG feature engineering
-- `test-player-ratings.R` — TORP composition math
-- `test-sim-helpers.R` — Monte Carlo simulation
 - `match_model.R`'s `run_predictions_pipeline()` has no single dedicated test
   file, but is exercised by `test-prediction-state.R`, `test-post-hoc-guard.R`,
   `test-predictions-overwrite.R`, and `test-team-rapm-match-feature.R`
-
-Run a single file with `testthat::test_file("tests/testthat/test-NAME.R")`.
 
 ## GitHub Actions (this repo)
 
