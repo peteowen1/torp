@@ -7,13 +7,16 @@ This folder contains scripts for generating package data, training models, and c
 ```
 data-raw/
 ├── 01-data/        # Data collection & preparation
-├── 02-models/      # Model training scripts
+├── 02-models/      # Match-prediction builders (EP/WP/shot training lives in torpmodels)
 ├── 03-ratings/     # Player rating systems
 ├── 04-analysis/    # Analysis & simulation
 ├── 05-validation/  # Model validation & comparison
+├── 06-stat-ratings/ # Per-stat Bayesian rating training
+├── 07-stat-models/ # Per-stat GAM trainer (wt_av_modelling.R)
+├── 08-trade-value/ # Draft-pick and trade valuation and grading
+├── 09-stat-preds/  # Next-game player stat model
 ├── outputs/        # Generated data files (gitignored)
 ├── stat-models/    # Pre-trained GAM models
-├── rsconnect/      # Shiny deployment config
 └── utils/          # Helper scripts
 ```
 
@@ -26,13 +29,12 @@ data-raw/
 | `get_stadium_data.R` | Scrape and process AFL stadium information |
 | `update_fixture_table.R` | Update fixture data from fitzRoy |
 
-### 2. Model Training (`02-models/`)
+### 2. Match Predictions (`02-models/`)
+
+EP/WP/shot model training lives in torpmodels, not here.
 
 | Script | Purpose |
 |--------|---------|
-| `create_ep_model.R` | Train Expected Points GAM model |
-| `create_wp_model.R` | Train Win Probability model |
-| `create_shot_model.R` | Train shot outcome classification model |
 | `build_match_predictions.R` | Build GAM-based match predictions |
 | `build_match_predictions_xgb.R` | Build XGBoost match predictions |
 
