@@ -200,3 +200,59 @@ test_that("xg_to_blog_lookup warns on unparseable match_id", {
   )
   expect_warning(xg_to_blog_lookup(xg, 2026), "round")
 })
+
+# --- AFL model_version stamping (2027 lineage contract) ---
+
+test_that("format_predictions_blog stamps AFL_MATCH_MODEL_VERSION by default and preserves explicit values", {
+  expect_identical(AFL_MATCH_MODEL_VERSION, "torp_base_gam_v6")
+  expect_equal(MATCH_BLEND_WEIGHT, 1.0)
+  expect_true("model_version" %in% PREDICTIONS_BLOG_COLS)
+
+  # Default stamping when input lacks model_version
+  out_default <- format_predictions_blog(.mock_preds())
+  expect_identical(out_default$model_version, rep("torp_base_gam_v6", nrow(out_default)))
+
+  # Preserves non-empty explicit model_version and fills NA/blank with default
+  p_mix <- .mock_preds()
+  p_mix$model_version <- c("custom_v7_shadow", NA_character_)
+  out_mix <- format_predictions_blog(p_mix)
+  expect_identical(out_mix$model_version, c("custom_v7_shadow", "torp_base_gam_v6"))
+
+  # Blank string is also filled with default
+  p_blank <- .mock_preds()
+  p_blank$model_version <- c("", "   ")
+  out_blank <- format_predictions_blog(p_blank)
+  expect_identical(out_blank$model_version, rep("torp_base_gam_v6", 2L))
+})
+
+test_that(".format_match_preds stamps model_version on formatted match predictions", {
+  mk_row <- function(type, team_x, team_y, margin_sign) {
+    tibble::tibble(
+      season.x = 2026L, round_number.x = 5L, count.x = 23,
+      match_id = "CD_M20260140501",
+      team_type_fac.x = type,
+      team_name.x = factor(team_x),
+      epr.x = if (type == "home") 10 else 8,
+      psr.x = if (type == "home") 1.0 else 0.8,
+      team_name.y = factor(team_y),
+      epr.y = if (type == "home") 8 else 10,
+      psr.y = if (type == "home") 0.8 else 1.0,
+      pred_tot_xscore = 178,
+      pred_score_diff = 12 * margin_sign,
+      pred_win = if (type == "home") 0.64 else 0.36,
+      score_diff = 10 * margin_sign,
+      local_start_time_str = "2026-04-20 19:30:00 AEST",
+      utc_start_time = "2026-04-20T09:30:00.000+0000",
+      venue.x = "M.C.G."
+    )
+  }
+  df_in <- dplyr::bind_rows(
+    mk_row("home", "Carlton Blues", "Essendon Bombers", 1),
+    mk_row("away", "Essendon Bombers", "Carlton Blues", -1)
+  )
+  out <- .format_match_preds(df_in)
+  expect_true("model_version" %in% names(out))
+  expect_identical(out$model_version, "torp_base_gam_v6")
+  expect_equal(out$pred_margin, 12)
+  expect_equal(out$pred_win, 0.64)
+})

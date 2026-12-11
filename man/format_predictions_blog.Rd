@@ -4,18 +4,28 @@
 \alias{format_predictions_blog}
 \title{Format match predictions for the blog / R2 parquet}
 \usage{
-format_predictions_blog(preds, xg = NULL)
+format_predictions_blog(
+  preds,
+  xg = NULL,
+  model_version = AFL_MATCH_MODEL_VERSION
+)
 }
 \arguments{
 \item{preds}{Data frame with the core blog columns: \code{season}, \code{round},
 \code{home_team}, \code{away_team}, \code{home_epr}, \code{away_epr}, \code{pred_margin},
-\code{home_win_prob}, \code{pred_total}, \code{actual_margin}, \code{start_time}, \code{venue}.}
+\code{home_win_prob}, \code{pred_total}, \code{actual_margin}, \code{start_time}, \code{venue}.
+An optional \code{model_version} column is preserved (with \code{NA}/empty entries
+filled from \code{model_version}).}
 
 \item{xg}{Optional lookup with columns \code{season}, \code{round}, \code{home_team},
 \code{away_team}, \code{xscore_home}, \code{xscore_away}. Use \code{\link[=xg_to_blog_lookup]{xg_to_blog_lookup()}} to
 build this from \code{\link[=load_xg]{load_xg()}} or \code{\link[=get_xg]{get_xg()}} output. If \code{NULL}, xscore
 columns are written as \code{NA_real_} so the blog reader never hits
 \code{undefined}.}
+
+\item{model_version}{Default character version tag stamped when \code{preds} lacks
+\code{model_version} or contains \code{NA}/blank entries (defaults to
+\code{AFL_MATCH_MODEL_VERSION}, \code{"torp_base_gam_v6"}).}
 }
 \value{
 Tibble with exactly the columns in \code{PREDICTIONS_BLOG_COLS}, in

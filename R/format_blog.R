@@ -10,7 +10,8 @@ PREDICTIONS_BLOG_COLS <- c(
   "pred_margin", "home_win_prob", "pred_total",
   "actual_margin",
   "start_time", "venue",
-  "xscore_home", "xscore_away"
+  "xscore_home", "xscore_away",
+  "model_version"
 )
 
 
@@ -25,16 +26,21 @@ PREDICTIONS_BLOG_COLS <- c(
 #' @param preds Data frame with the core blog columns: `season`, `round`,
 #'   `home_team`, `away_team`, `home_epr`, `away_epr`, `pred_margin`,
 #'   `home_win_prob`, `pred_total`, `actual_margin`, `start_time`, `venue`.
+#'   An optional `model_version` column is preserved (with `NA`/empty entries
+#'   filled from `model_version`).
 #' @param xg Optional lookup with columns `season`, `round`, `home_team`,
 #'   `away_team`, `xscore_home`, `xscore_away`. Use [xg_to_blog_lookup()] to
 #'   build this from [load_xg()] or [get_xg()] output. If `NULL`, xscore
 #'   columns are written as `NA_real_` so the blog reader never hits
 #'   `undefined`.
+#' @param model_version Default character version tag stamped when `preds` lacks
+#'   `model_version` or contains `NA`/blank entries (defaults to
+#'   `AFL_MATCH_MODEL_VERSION`, `"torp_base_gam_v6"`).
 #' @return Tibble with exactly the columns in `PREDICTIONS_BLOG_COLS`, in
 #'   canonical order. Fails loudly if input is missing any required column.
 #' @export
-format_predictions_blog <- function(preds, xg = NULL) {
-  req_cols <- setdiff(PREDICTIONS_BLOG_COLS, c("xscore_home", "xscore_away"))
+format_predictions_blog <- function(preds, xg = NULL, model_version = AFL_MATCH_MODEL_VERSION) {
+  req_cols <- setdiff(PREDICTIONS_BLOG_COLS, c("xscore_home", "xscore_away", "model_version"))
   missing <- setdiff(req_cols, names(preds))
   if (length(missing) > 0) {
     cli::cli_abort(c(
@@ -44,6 +50,16 @@ format_predictions_blog <- function(preds, xg = NULL) {
   }
 
   out <- tibble::as_tibble(preds)[, req_cols]
+  # Stamp model_version cleanly for automated lineage verification
+  default_mv <- as.character(model_version)[1L]
+  if ("model_version" %in% names(preds)) {
+    mv_in <- as.character(preds$model_version)
+    bad_mv <- is.na(mv_in) | !nzchar(trimws(mv_in))
+    mv_in[bad_mv] <- default_mv
+    out$model_version <- mv_in
+  } else {
+    out$model_version <- rep(default_mv, nrow(out))
+  }
   # Normalise here too so the join does not depend on callers having done it
   # (idempotent on already-canonical names).
   out$home_team <- torp_replace_teams(out$home_team)

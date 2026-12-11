@@ -1,20 +1,21 @@
 {
   "verse": "torp",
   "domain": "AFL",
-  "champion_version": "TORP GAM + T9b v7 Ridge Residual Head (lam=150, wp_slope=1.85, logit_scale=1.08, margin_sd=36.0) + sportweather + Late-Out & In-Play Quarter Updater",
+  "champion_version": "torp_base_gam_v6 (Pure Sequential GAM + Margin Recalibration, MATCH_BLEND_WEIGHT=1.0, 2027 Frozen; T9b v7 Ridge Residual Head retained for Match Odds Open shadow eval)",
+  "model_version": "torp_base_gam_v6",
   "market_free": true,
-  "primary_metric": "OOS 2023-26 (n=783) MAE 26.040 (-0.384), LL 0.56065 (-0.00890), Bits 0.1868; Betfair 2022-26 tuning sample (n=296, 2026 join covers only 9 of 81 markets) LL 0.53902",
-  "market_benchmark": "Betfair Exchange AFL Closing (n=296 across 2022-26; 2026 join currently incomplete at 9/81 markets) & Squiggle Bits",
-  "last_validated_date": "2026-12-10",
+  "primary_metric": "Strict 2025-2026 untouched holdout (torp#349, fit <=2024): Base_TORP Betfair Handicap Close LL 0.68224 (-0.01516 vs BF 0.69740, +23.05% 3pp ROI, n=102) & Open LL 0.68224 (-0.01682 vs BF 0.69907, +19.07% 3pp ROI); v7_Strict Betfair Match Odds Open LL 0.51643 (-0.00107 vs BF 0.51750, +11.75% 3pp ROI, n=105) & Full AFLM MAE 25.518 (-0.418 vs Base 25.936, n=434)",
+  "market_benchmark": "Betfair Exchange AFL Opening & Closing (2025-2026 untouched holdout: n=105 Match Odds, n=102 Handicap; 100% 2026 join fixed)",
+  "last_validated_date": "2026-12-11",
   "frozen_holdout": "2027 AFL season",
   "experiment_log": "../docs/research-experiments-log.md",
   "audit_notes": [
-    "v7 constants (logit_scale=1.08, margin_sd=36.0, lam=150) were tuned on the 2022-26 Betfair sample (n=296); best per-season logit_scale ranges from 0.72 to 1.45, so 1.08 is not a stable constant",
-    "2026 Betfair join covers only 9 of 81 markets; priority is fixing the 2026 join and holding out 2027 AFL season strictly untouched"
+    "2026 Betfair join fixed in torp#349 using results_2022..2026.parquet dates (100% coverage of 2026 regular AFLM markets: 29/29 Match Odds, 30/30 Handicap)",
+    "Strict untouched 2025-2026 holdout (tuned <=2024 only): Base_TORP (torp_base_gam_v6) beats v7_Strict by -0.02338 LL on Betfair Handicap (0.68224 vs 0.70562), so frozen Base GAM stays live in predictions.parquet for 2027 Round 1",
+    "Weather and travel margin/WP additions were falsified across all 4 Betfair markets on both Base_TORP and v7_Strict; keep weather strictly on Totals (predict_afl_total_points)"
   ],
   "known_weaknesses": [
-    "2026 Betfair market join only matches 9 of 81 markets (fix before quoting 2026 Betfair numbers)",
-    "v7 constants tuned on 2022-26 Betfair (n=296) rather than a frozen holdout",
+    "v7_Strict outperforms Base_TORP on Match Odds Open (-0.00107 vs +0.00649 dLL) and Full MAE (25.518 vs 25.936) but degrades Handicap LL (+0.02338); monitor T9b v7 live on 2027 Match Odds Open",
     "Late season R17-R24 (+0.0328; Thursday team-sheet & injury return timelines)",
     "Away favourites & heavy favs 0.80+"
   ]

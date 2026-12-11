@@ -362,7 +362,7 @@ utils::globalVariables(c(
   "type_anti", "Ground",
 
   # Predictions pipeline output
-  "week", "source", "pred_xtotal",
+  "week", "source", "pred_xtotal", "model_version",
 
   # Backfill helper
   ".actual_margin",

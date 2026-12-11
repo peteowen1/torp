@@ -31,6 +31,26 @@ WP_TIME_SCALING <- 15
 # Match Model Constants
 # ---------------------
 
+#' Live Promoted AFL Match Prediction Model Version
+#'
+#' Stamped onto match predictions (`.format_match_preds()`), locked releases,
+#' and blog/R2 exports (`format_predictions_blog()`, `predictions.parquet`) so
+#' automated lineage verification (`verify_model_lineage.py`) can verify the
+#' exact serving model without drift.
+#'
+#' Frozen for 2027 Round 1 based on the strict untouched 2025-2026 holdout
+#' (`torp#349`, `eval_afl_weather_travel_strict_holdout.R`, fitted strictly on
+#' `<= 2024` with 100% 2026 Betfair join coverage): pure Base GAM
+#' (`MATCH_BLEND_WEIGHT = 1.0`) beat Betfair Handicap Closing by `-0.01516` LL
+#' (`0.68224` vs `0.69740`, `+23.05%` 3pp ROI on 74 bets) and Handicap Opening
+#' by `-0.01682` LL (`+19.07%` 3pp ROI on 80 bets), beating `v7_Strict` on
+#' Handicap by `-0.02338` LL (`0.68224` vs `0.70562`). Weather and travel
+#' additions were falsified across all 4 Betfair markets. `T9b v7` remains
+#' exported in `R/match_v7_features.R` for 2027 Match Odds Open shadow tracking
+#' without altering frozen Handicap margins.
+#' @keywords internal
+AFL_MATCH_MODEL_VERSION <- "torp_base_gam_v6"
+
 #' GAM weight in the GAM/XGBoost Input Blend
 #'
 #' The published match prediction is `w * gam_pred + (1 - w) * xgb_pred` for
