@@ -424,10 +424,11 @@ get_lineup_ratings <- function(season = NULL, round = NULL, match_id = NULL) {
       # through arrow and break torp_replace_teams() lookups in any caller
       # that doesn't go through .normalise_team_values(). Do NOT remove.
       home_team = as.character(home_team),
-      away_team = as.character(away_team)
+      away_team = as.character(away_team),
+      model_version = AFL_MATCH_MODEL_VERSION
     ) |>
     dplyr::select(season, round, match_id:away_psr, start_time, utc_start_time,
-                  venue, epr_diff, psr_diff, players:margin)
+                  venue, epr_diff, psr_diff, players:margin, model_version)
 }
 
 
@@ -647,10 +648,11 @@ get_lineup_ratings <- function(season = NULL, round = NULL, match_id = NULL) {
       cli::cli_alert_info("Keeping locked predictions for {length(started_ids)} already-started match{?es}")
     }
 
-    # Rows not being replaced keep whatever generated_utc they already carry;
-    # bind_rows fills NA for pre-stamp history, which is honest -- those rows
-    # genuinely have no recorded computation time.
+    # Rows not being replaced keep whatever generated_utc and model_version they
+    # already carry; bind_rows fills NA for pre-stamp history, which is honest --
+    # those rows genuinely have no recorded computation time or model version.
     if (!"generated_utc" %in% names(existing)) existing$generated_utc <- NA_character_
+    if (!"model_version" %in% names(existing)) existing$model_version <- NA_character_
 
     combined <- existing |>
       dplyr::ungroup() |>
