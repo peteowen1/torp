@@ -516,7 +516,6 @@ Functions: `torp_replace_teams()`, `torp_team_abbr()`, `torp_team_full()`, `torp
 | Stat Rating Data | `R/player_skills_data.R` | Data preparation for stat rating estimation |
 | Stat Rating Profiles | `R/player_skills_profile.R` | `player_stat_rating_profile()`, `get_player_stat_ratings()` |
 | WP Credit | `R/wp_credit.R` | `create_wp_credit()` (WPA credit allocation) |
-| Win Probability | `R/win_probability.R` | `fit_win_probability()` |
 | Logging | `R/logging.R` | `setup_torp_logging()`, `log_prediction_event()` |
 | Utilities | `R/utils.R` | `torp_clean_names()`, `get_afl_season()`, `get_afl_week()`, `clear_all_cache()` |
 | Plot: Game Flow | `R/plot_game.R` | `plot_ep_wp()` |

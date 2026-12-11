@@ -73,7 +73,6 @@ reference:
       - add_wp_vars
       - add_shot_vars
       - add_weather_to_preds
-      - fit_win_probability
       - format_predictions_blog
       - xg_to_blog_lookup
 
