@@ -4,15 +4,35 @@
 \alias{add_wp_vars}
 \title{Add Win Probability Variables}
 \usage{
-add_wp_vars(df)
+add_wp_vars(
+  df,
+  wp_model = NULL,
+  threat_mode = c("epv_shift", "exact5", "board_only"),
+  add_neutral = FALSE
+)
 }
 \arguments{
 \item{df}{A dataframe containing play-by-play data.}
+
+\item{wp_model}{Optional \code{torp_wp_structural} object returned by
+\code{\link{train_wp_structural}}. When \code{NULL} (default), uses
+\code{get_wp_preds(df)}.}
+
+\item{threat_mode}{How live ball threat enters when \code{wp_model} is a
+\code{torp_wp_structural} model: \code{"epv_shift"} (default),
+\code{"exact5"}, or \code{"board_only"}. Ignored when \code{wp_model} is
+\code{NULL}.}
+
+\item{add_neutral}{Logical, default \code{FALSE}. When \code{TRUE} and
+\code{wp_model} is a \code{torp_wp_structural} model, also adds
+team-agnostic \code{wp_neutral} and exact-conserving \code{wpa_neutral}
+(evaluated at \code{pred_margin = 0}).}
 }
 \value{
 A dataframe with additional win probability-related variables.
 }
 \description{
-Adds win probability (WP) and win probability added (WPA) variables
-using the XGBoost WP model.
+Adds win probability (WP) and win probability added (WPA) variables using
+either the legacy XGBoost WP model (default, \code{wp_model = NULL}) or a
+structural home-frame WP model from \code{\link{train_wp_structural}}.
 }

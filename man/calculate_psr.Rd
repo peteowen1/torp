@@ -12,7 +12,8 @@ calculate_psr(
   listed_pos = NULL,
   centre_on_listed = PSR_CENTRE_ON_LISTED,
   psr_centre = c("career", "listed", "weekly"),
-  ref_before_season = NULL
+  ref_before_season = NULL,
+  standardise = PSR_POSITION_STANDARDISE
 )
 }
 \arguments{
@@ -73,6 +74,12 @@ only, then applied to every row. NULL (default) pools over every row, which
 is the production behaviour. Exists for walk-forward backtests (the honest
 backfill, torpverse/docs/plans/HONEST-BACKFILL-2021-2025.md), where pooling
 over the whole table lets later seasons set the scale of earlier ones.}
+
+\item{standardise}{Logical. Rescale within-position SD to the pooled SD
+after centring. Defaults to \code{PSR_POSITION_STANDARDISE}. Set to
+\code{FALSE} for OSR/DSR component arms so a position with near-zero
+natural spread in one side of the ball (e.g. key defenders on OSR or key
+forwards on DSR) is not inflated several-fold.}
 }
 \value{
 A data.table with columns: \code{player_id}, \code{player_name},

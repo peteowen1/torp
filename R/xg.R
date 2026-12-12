@@ -172,12 +172,15 @@ match_xgs <- function(season = get_afl_season(), round = get_afl_week(), quarter
 #'
 #' @param shot_model Optional fitted shot GAM model. If NULL, loads from
 #'   torpmodels via [load_model_with_fallback()].
+#' @param active_only Logical. If `TRUE`, filter to players listed in the
+#'   current AFL season's player details. Default `FALSE` returns all players
+#'   in the shot model with names resolved across all available seasons.
 #' @return A data.table with columns `player_id`, `player_name`, `xg_skill`
 #'   (random effect coefficient), `xg_skill_se` (standard error), and
 #'   `n_shots` (number of shots in training data, if available). Sorted by
 #'   `xg_skill` descending. Returns NULL if extraction fails.
 #' @export
-extract_player_xg_skill <- function(shot_model = NULL) {
+extract_player_xg_skill <- function(shot_model = NULL, active_only = FALSE) {
   if (is.null(shot_model)) {
     shot_model <- tryCatch(
       load_model_with_fallback("shot"),
@@ -210,12 +213,38 @@ extract_player_xg_skill <- function(shot_model = NULL) {
     result[, n_shots := NA_integer_]
   }
 
-  # Join player names from player_details
-  pd <- tryCatch(load_player_details(get_afl_season()), error = function(e) NULL)
-  if (!is.null(pd)) {
-    pd_dt <- data.table::as.data.table(pd)
-    pd_dt <- unique(pd_dt[, .(player_id, player_name)])
-    result <- merge(result, pd_dt, by = "player_id", all.x = TRUE)
+  # Join player names across all available seasons so retired/delisted players
+  # keep their names; prefer the latest season's name per player_id.
+  current_season <- get_afl_season()
+  pd_all <- tryCatch(load_player_details(TRUE), error = function(e) NULL)
+  if (is.null(pd_all) || nrow(pd_all) == 0L) {
+    pd_all <- tryCatch(load_player_details(current_season), error = function(e) NULL)
+  }
+
+  if (!is.null(pd_all) && nrow(pd_all) > 0L) {
+    pd_dt <- data.table::as.data.table(pd_all)
+    if ("season" %in% names(pd_dt)) {
+      data.table::setorder(pd_dt, season)
+    }
+    pd_names <- pd_dt[!is.na(player_name) & nzchar(player_name),
+                      .(player_id = as.character(player_id),
+                        player_name = as.character(player_name))]
+    pd_names <- unique(pd_names, by = "player_id", fromLast = TRUE)
+    result[, player_id := as.character(player_id)]
+    result <- merge(result, pd_names, by = "player_id", all.x = TRUE)
+    result[player_id == "Other" & is.na(player_name), player_name := "Other"]
+
+    if (isTRUE(active_only)) {
+      active_ids <- if ("season" %in% names(pd_dt)) {
+        unique(as.character(pd_dt[season == current_season]$player_id))
+      } else {
+        pd_cur <- tryCatch(load_player_details(current_season), error = function(e) NULL)
+        if (!is.null(pd_cur)) unique(as.character(pd_cur$player_id)) else character(0)
+      }
+      if (length(active_ids) > 0L) {
+        result <- result[player_id %in% active_ids]
+      }
+    }
   } else {
     result[, player_name := NA_character_]
   }

@@ -18,7 +18,7 @@ EVAL <- as.integer(Sys.getenv("STATPREDS_EVAL", "2026")); stopifnot(EVAL %in% c(
 dir_eval <- if (EVAL == 2026L) file.path("data-raw", "cache-stat-preds-2026") else file.path("data-raw", "cache-stat-preds")
 dir_2025 <- file.path("data-raw", "cache-stat-preds")
 STATS <- c("disposals", "kicks", "handballs", "marks", "tackles", "goals", "behinds", "hitouts",
-           "frees_for", "frees_against", "clangers", "turnovers")
+           "frees_for", "frees_against", "clangers", "turnovers", "clearances", "inside50s")
 COMP <- c("b1", "b2", "b2b", "xa", "xb")
 CAND_ORDER <- c("xa", "xb", "blend")
 # Charter v1.4 (Pete, 30 Nov, before 2026 was read): rule 3 gates on listed-position cells only; time-on-ground and

@@ -208,43 +208,89 @@ if (length(unique(train_seasons)) < 3) {
 
 # 3. Fit models ----
 
-# Define stats to exclude from each model BEFORE training
-# OSR should not see defensive stats; DSR should not see scoring stats
+# Define stats for OSR and sign-constrained DSR BEFORE training.
+# OSR should not see defensive stats; DSR is restricted to defensive, pressure,
+# and turnover/discipline stats with football-consistent signs (so offensive
+# territory stats like inside50s/marks_inside50 cannot leak into DSR).
 scoring_stats <- c("goals", "behinds", "shots_at_goal", "score_involvements",
                     "goal_assists", "goal_accuracy", "score_launches")
 defensive_stats <- c("tackles", "spoils", "intercepts", "one_percenters",
                       "intercept_marks", "tackles_inside50")
+dsr_pos_stats <- intersect(c(
+  "intercepts", "intercept_marks", "spoils", "one_percenters",
+  "tackles", "rebound50s", "pressure_acts", "def_half_pressure_acts",
+  "contest_def_one_on_ones"
+), sub("_rating$", "", rating_cols))
+dsr_neg_stats <- intersect(c(
+  "contest_def_losses", "frees_against"
+), sub("_rating$", "", rating_cols))
+dsr_def_stats <- c(dsr_pos_stats, dsr_neg_stats)
 
-# Build excluded column indices for OSR and DSR
+# Build excluded column indices for OSR
 osr_exclude_cols <- which(colnames(X) %in% c(
   paste0("home_", defensive_stats, "_rating"),
   paste0("away_", defensive_stats, "_rating")
 ))
-dsr_exclude_cols <- which(colnames(X) %in% c(
-  paste0("home_", scoring_stats, "_rating"),
-  paste0("away_", scoring_stats, "_rating")
-))
 
-# Separate feature matrices
+# Separate feature matrix for OSR
 X_train_osr <- X_train[, -osr_exclude_cols, drop = FALSE]
 X_test_osr <- X_test[, -osr_exclude_cols, drop = FALSE]
-X_train_dsr <- X_train[, -dsr_exclude_cols, drop = FALSE]
-X_test_dsr <- X_test[, -dsr_exclude_cols, drop = FALSE]
+
+# Stacked team-defense matrix for DSR: predict opponent score from own defensive
+# stats (sign-constrained) controlling for all opponent ratings and home ground.
+# Predicts opp_score, so positive defensive stats have coef <= 0 (DSR beta >= 0)
+# and negative defensive stats have coef >= 0 (DSR beta <= 0).
+stat_names_all <- sub("_rating$", "", rating_cols)
+build_dsr_stacked <- function(idx) {
+  h_def <- X[idx, paste0("home_", dsr_def_stats, "_rating"), drop = FALSE]
+  a_def <- X[idx, paste0("away_", dsr_def_stats, "_rating"), drop = FALSE]
+  colnames(h_def) <- colnames(a_def) <- paste0("own_", dsr_def_stats)
+  h_all <- X[idx, paste0("home_", stat_names_all, "_rating"), drop = FALSE]
+  a_all <- X[idx, paste0("away_", stat_names_all, "_rating"), drop = FALSE]
+  colnames(h_all) <- colnames(a_all) <- paste0("opp_", stat_names_all)
+  list(
+    X = rbind(cbind(is_home = 1, h_def, a_all), cbind(is_home = 0, a_def, h_all)),
+    y = c(match_df$away_score[idx], match_df$home_score[idx]),
+    w = c(match_df$weightz[idx], match_df$weightz[idx]),
+    foldid = c(foldid, foldid)
+  )
+}
+dsr_st_tr <- build_dsr_stacked(train_idx)
+dsr_st_te <- list(
+  X = rbind(
+    cbind(is_home = 1,
+          setNames(as.data.frame(X[test_idx, paste0("home_", dsr_def_stats, "_rating"), drop = FALSE]), paste0("own_", dsr_def_stats)),
+          setNames(as.data.frame(X[test_idx, paste0("away_", stat_names_all, "_rating"), drop = FALSE]), paste0("opp_", stat_names_all))),
+    cbind(is_home = 0,
+          setNames(as.data.frame(X[test_idx, paste0("away_", dsr_def_stats, "_rating"), drop = FALSE]), paste0("own_", dsr_def_stats)),
+          setNames(as.data.frame(X[test_idx, paste0("home_", stat_names_all, "_rating"), drop = FALSE]), paste0("opp_", stat_names_all)))
+  ),
+  y = c(match_df$away_score[test_idx], match_df$home_score[test_idx])
+)
+dsr_st_te$X <- as.matrix(dsr_st_te$X)
+dsr_lower <- rep(-Inf, ncol(dsr_st_tr$X))
+dsr_upper <- rep(Inf, ncol(dsr_st_tr$X))
+names(dsr_lower) <- names(dsr_upper) <- colnames(dsr_st_tr$X)
+dsr_upper[paste0("own_", dsr_pos_stats)] <- 0
+dsr_lower[paste0("own_", dsr_neg_stats)] <- 0
 
 cli::cli_h1("Fitting models")
-cli::cli_inform("Margin: {ncol(X_train)} features | OSR: {ncol(X_train_osr)} features (excl {length(osr_exclude_cols)} defensive) | DSR: {ncol(X_train_dsr)} features (excl {length(dsr_exclude_cols)} scoring)")
+cli::cli_inform("Margin: {ncol(X_train)} features | OSR: {ncol(X_train_osr)} features (excl {length(osr_exclude_cols)} defensive) | DSR: {length(dsr_def_stats)} constrained defensive features + {length(stat_names_all)} opp controls")
 
 alpha_grid <- c(0, 0.25, 0.5, 0.75, 1)
 
-fit_model <- function(X_tr, X_te, y_tr, y_te, label) {
+fit_model <- function(X_tr, X_te, y_tr, y_te, label,
+                      w_tr = w_train, fid = foldid,
+                      lower_lim = -Inf, upper_lim = Inf) {
   best_cvm <- Inf
   best_fit <- NULL
   best_a <- NULL
 
   for (a in alpha_grid) {
     set.seed(42)
-    cv_f <- cv.glmnet(X_tr, y_tr, weights = w_train, alpha = a,
-                       foldid = foldid, type.measure = "mse", standardize = FALSE)
+    cv_f <- cv.glmnet(X_tr, y_tr, weights = w_tr, alpha = a,
+                       foldid = fid, type.measure = "mse", standardize = FALSE,
+                       lower.limits = lower_lim, upper.limits = upper_lim)
     if (min(cv_f$cvm) < best_cvm) {
       best_cvm <- min(cv_f$cvm)
       best_fit <- cv_f
@@ -252,8 +298,9 @@ fit_model <- function(X_tr, X_te, y_tr, y_te, label) {
     }
   }
 
-  mdl <- glmnet(X_tr, y_tr, weights = w_train, alpha = best_a,
-                 lambda = best_fit$lambda.min, standardize = FALSE)
+  mdl <- glmnet(X_tr, y_tr, weights = w_tr, alpha = best_a,
+                 lambda = best_fit$lambda.min, standardize = FALSE,
+                 lower.limits = lower_lim, upper.limits = upper_lim)
 
   p_tr <- as.numeric(predict(mdl, X_tr))
   p_te <- as.numeric(predict(mdl, X_te))
@@ -268,10 +315,12 @@ fit_model <- function(X_tr, X_te, y_tr, y_te, label) {
 
 margin_fit <- fit_model(X_train, X_test, y_margin_train, y_margin_test, "Margin (PSR)")
 off_fit <- fit_model(X_train_osr, X_test_osr, y_off_train, y_off_test, "Offense (OSR)")
-def_fit <- fit_model(X_train_dsr, X_test_dsr, y_def_train, y_def_test, "Defense (DSR)")
+def_fit <- fit_model(dsr_st_tr$X, dsr_st_te$X, dsr_st_tr$y, dsr_st_te$y, "Defense (DSR constrained)",
+                     w_tr = dsr_st_tr$w, fid = dsr_st_tr$foldid,
+                     lower_lim = dsr_lower, upper_lim = dsr_upper)
 
-# PSR match prediction (off - def as margin proxy)
-pred_psr_combined <- off_fit$pred_test - def_fit$pred_test
+# PSR match prediction (off - def as margin proxy, using away_score rows of def_fit)
+pred_psr_combined <- off_fit$pred_test - def_fit$pred_test[seq_along(test_idx)]
 
 cat(sprintf("\nPSR (off - def): Test RMSE=%.2f, MAE=%.2f, R2=%.3f\n",
   rmse(y_margin_test, pred_psr_combined), mae(y_margin_test, pred_psr_combined),
@@ -294,26 +343,22 @@ extract_betas <- function(coefs, prefix, rating_cols) {
   betas
 }
 
-# Offensive model coefficients
+# Offensive model coefficients (home perspective from off_fit)
 off_cs <- off_fit$coefs
 off_home_beta <- extract_betas(off_cs, "home_", rating_cols)
-off_away_beta <- extract_betas(off_cs, "away_", rating_cols)
-
-# Defensive model coefficients
-def_cs <- def_fit$coefs
-def_home_beta <- extract_betas(def_cs, "home_", rating_cols)
-def_away_beta <- extract_betas(def_cs, "away_", rating_cols)
-
-# Symmetric attribution: average home and away perspectives.
-# OSR: "how do my stats predict my team scoring?" (averaged across home/away)
-# DSR: "how do my stats predict opponent scoring less?" (negated, averaged)
-osr_beta <- (off_home_beta + def_away_beta) / 2
-dsr_beta <- -(def_home_beta + off_away_beta) / 2
-
-# The cross-model average leaks excluded stats back in — e.g., off_away_beta
-# (from OSR model) has scoring stats, which leak into dsr_beta. Zero them out.
+osr_beta <- off_home_beta
 osr_beta[paste0("home_", defensive_stats, "_rating")] <- 0
-dsr_beta[paste0("home_", scoring_stats, "_rating")] <- 0
+
+# Defensive model coefficients (already symmetric via stacked home+away fit;
+# negate because def_fit predicts opponent points conceded)
+def_cs <- def_fit$coefs
+dsr_beta <- setNames(numeric(length(rating_cols)), paste0("home_", rating_cols))
+for (st in dsr_def_stats) {
+  nm <- paste0("own_", st)
+  if (nm %in% rownames(def_cs)) {
+    dsr_beta[paste0("home_", st, "_rating")] <- -def_cs[nm, 1]
+  }
+}
 
 # SDs for the home_ columns (player stat ratings get divided by these)
 home_sds <- train_sds[paste0("home_", rating_cols)]

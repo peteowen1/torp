@@ -35,7 +35,8 @@ out_dir <- file.path("data-raw", "cache-stat-preds")
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 
 CORE <- c("disposals", "kicks", "handballs", "marks", "tackles", "goals", "behinds",
-          "hitouts", "frees_for", "frees_against", "clangers", "turnovers")
+          "hitouts", "frees_for", "frees_against", "clangers", "turnovers",
+          "clearances", "inside50s")
 SEASONS <- 2021:2026
 OPP_WINDOW <- 10L
 

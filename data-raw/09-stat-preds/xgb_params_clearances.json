@@ -1,0 +1,106 @@
+{
+  "stat": "clearances",
+  "tie_rule": "lowest fold RPS; within 0.1% tied; shallower, then larger min_child_weight",
+  "base": {
+    "eta": 0.1,
+    "subsample": 0.8,
+    "colsample_bytree": 0.5,
+    "lambda": 1
+  },
+  "fold_refs": ["2023-03-23", "2023-04-13", "2023-05-05", "2023-05-26", "2023-06-15", "2023-07-06", "2023-07-28", "2023-08-18", "2023-09-15", "2024-03-07", "2024-03-28", "2024-04-18", "2024-05-09", "2024-05-30", "2024-06-21", "2024-07-12", "2024-08-02", "2024-08-23", "2024-09-20"],
+  "features": ["sr_n_games", "sr_wt_games", "sr_n_80s", "sr_wt_80s", "sr_goals_rating", "sr_behinds_rating", "sr_shots_at_goal_rating", "sr_score_involvements_rating", "sr_goal_assists_rating", "sr_kicks_rating", "sr_handballs_rating", "sr_disposals_rating", "sr_marks_rating", "sr_contested_possessions_rating", "sr_uncontested_possessions_rating", "sr_contested_marks_rating", "sr_ground_ball_gets_rating", "sr_clearances_rating", "sr_inside50s_rating", "sr_marks_inside50_rating", "sr_rebound50s_rating", "sr_metres_gained_rating", "sr_tackles_rating", "sr_spoils_rating", "sr_intercepts_rating", "sr_one_percenters_rating", "sr_pressure_acts_rating", "sr_hitouts_rating", "sr_hitouts_to_advantage_rating", "sr_frees_for_rating", "sr_frees_against_rating", "sr_clangers_rating", "sr_turnovers_rating", "sr_bounces_rating", "sr_def_half_pressure_acts_rating", "sr_centre_clearances_rating", "sr_stoppage_clearances_rating", "sr_effective_kicks_rating", "sr_effective_disposals_rating", "sr_intercept_marks_rating", "sr_f50_ground_ball_gets_rating", "sr_score_launches_rating", "sr_marks_on_lead_rating", "sr_tackles_inside50_rating", "sr_kickins_rating", "sr_centre_bounce_attendances_rating", "sr_ruck_contests_rating", "sr_contest_def_one_on_ones_rating", "sr_contest_off_one_on_ones_rating", "sr_contest_off_wins_rating", "sr_contest_def_losses_rating", "sr_dream_team_points_rating", "sr_rating_points_rating", "sr_disposal_efficiency_rating", "sr_goal_accuracy_rating", "sr_contested_poss_rate_rating", "sr_hitout_win_pct_rating", "sr_kick_efficiency_rating", "sr_cond_tog_rating", "sr_squad_selection_rating", "sr_disposals_n80s", "sr_kicks_n80s", "sr_handballs_n80s", "sr_marks_n80s", "sr_tackles_n80s", "sr_goals_n80s", "sr_behinds_n80s", "sr_hitouts_n80s", "sr_frees_for_n80s", "sr_frees_against_n80s", "sr_clangers_n80s", "sr_turnovers_n80s", "sr_disposals_wt80s", "sr_kicks_wt80s", "sr_handballs_wt80s", "sr_marks_wt80s", "sr_tackles_wt80s", "sr_goals_wt80s", "sr_behinds_wt80s", "sr_hitouts_wt80s", "sr_frees_for_wt80s", "sr_frees_against_wt80s", "sr_clangers_wt80s", "sr_turnovers_wt80s", "tog_last1", "disposals_last1", "kicks_last1", "handballs_last1", "marks_last1", "tackles_last1", "goals_last1", "behinds_last1", "hitouts_last1", "frees_for_last1", "frees_against_last1", "clangers_last1", "turnovers_last1", "tog_last3", "disposals_last3", "kicks_last3", "handballs_last3", "marks_last3", "tackles_last3", "goals_last3", "behinds_last3", "hitouts_last3", "frees_for_last3", "frees_against_last3", "clangers_last3", "turnovers_last3", "tog_last5", "disposals_last5", "kicks_last5", "handballs_last5", "marks_last5", "tackles_last5", "goals_last5", "behinds_last5", "hitouts_last5", "frees_for_last5", "frees_against_last5", "clangers_last5", "turnovers_last5", "opp_conc_ratio_disposals", "team_rate_ratio_disposals", "opp_conc_ratio_kicks", "team_rate_ratio_kicks", "opp_conc_ratio_handballs", "team_rate_ratio_handballs", "opp_conc_ratio_marks", "team_rate_ratio_marks", "opp_conc_ratio_tackles", "team_rate_ratio_tackles", "opp_conc_ratio_goals", "team_rate_ratio_goals", "opp_conc_ratio_behinds", "team_rate_ratio_behinds", "opp_conc_ratio_hitouts", "team_rate_ratio_hitouts", "opp_conc_ratio_frees_for", "team_rate_ratio_frees_for", "opp_conc_ratio_frees_against", "team_rate_ratio_frees_against", "opp_conc_ratio_clangers", "team_rate_ratio_clangers", "opp_conc_ratio_turnovers", "team_rate_ratio_turnovers", "sr_clearances_n80s", "sr_clearances_wt80s", "sr_inside50s_n80s", "sr_inside50s_wt80s", "clearances_last1", "inside50s_last1", "clearances_last3", "inside50s_last3", "clearances_last5", "inside50s_last5", "opp_conc_ratio_clearances", "team_rate_ratio_clearances", "opp_conc_ratio_inside50s", "team_rate_ratio_inside50s", "home", "is_sub", "is_bench", "games_before", "tog_last3_mean", "days_since_last", "team_epr", "team_epr_recv", "team_epr_disp", "team_epr_spoil", "team_xrapm", "opp_epr", "opp_epr_recv", "opp_epr_disp", "opp_epr_spoil", "opp_xrapm", "epr_diff", "travel_km", "opp_travel_km", "interstate", "team_days_rest", "fc_temp", "fc_precip", "fc_wind", "fc_humidity", "round", "exp_tog_subera", "slot_BENCH", "slot_KEY_DEFENDER", "slot_KEY_FORWARD", "slot_MEDIUM_DEFENDER", "slot_MEDIUM_FORWARD", "slot_MIDFIELDER", "slot_RUCK", "slot_SUB", "listed_KEY_DEFENDER", "listed_KEY_FORWARD", "listed_MEDIUM_DEFENDER", "listed_MEDIUM_FORWARD", "listed_MIDFIELDER", "listed_RUCK"],
+  "chosen": [
+    {
+      "cand": "rating",
+      "max_depth": 3,
+      "min_child_weight": 20,
+      "rps": 0.66935767,
+      "trees": 218,
+      "size": 8.71075759,
+      "n": 6530
+    },
+    {
+      "cand": "scratch",
+      "max_depth": 3,
+      "min_child_weight": 100,
+      "rps": 0.66493296,
+      "trees": 178,
+      "size": 8.90897742,
+      "n": 6530
+    }
+  ],
+  "grid": [
+    {
+      "cand": "rating",
+      "max_depth": 3,
+      "min_child_weight": 20,
+      "rps": 0.66935767,
+      "trees": 218,
+      "size": 8.71075759,
+      "n": 6530
+    },
+    {
+      "cand": "rating",
+      "max_depth": 3,
+      "min_child_weight": 100,
+      "rps": 0.67003681,
+      "trees": 217,
+      "size": 8.74606654,
+      "n": 6530
+    },
+    {
+      "cand": "rating",
+      "max_depth": 5,
+      "min_child_weight": 20,
+      "rps": 0.66924503,
+      "trees": 130,
+      "size": 8.23556694,
+      "n": 6530
+    },
+    {
+      "cand": "rating",
+      "max_depth": 5,
+      "min_child_weight": 100,
+      "rps": 0.66909295,
+      "trees": 150,
+      "size": 8.7051318,
+      "n": 6530
+    },
+    {
+      "cand": "scratch",
+      "max_depth": 3,
+      "min_child_weight": 20,
+      "rps": 0.6646404,
+      "trees": 167,
+      "size": 9.23860106,
+      "n": 6530
+    },
+    {
+      "cand": "scratch",
+      "max_depth": 3,
+      "min_child_weight": 100,
+      "rps": 0.66493296,
+      "trees": 178,
+      "size": 8.90897742,
+      "n": 6530
+    },
+    {
+      "cand": "scratch",
+      "max_depth": 5,
+      "min_child_weight": 20,
+      "rps": 0.66586208,
+      "trees": 118,
+      "size": 8.87325032,
+      "n": 6530
+    },
+    {
+      "cand": "scratch",
+      "max_depth": 5,
+      "min_child_weight": 100,
+      "rps": 0.66643842,
+      "trees": 114,
+      "size": 8.87778271,
+      "n": 6530
+    }
+  ]
+}

@@ -14,7 +14,7 @@ say <- function(...) cat(format(Sys.time(), "%H:%M:%S"), ..., "\n")
 MODEL_VERSION <- "torp-statpreds-v1"
 COMP <- c("b1", "b2", "b2b", "xa", "xb")
 STATS <- c("disposals", "kicks", "handballs", "marks", "tackles", "goals", "behinds", "hitouts",
-           "frees_for", "frees_against", "clangers", "turnovers")
+           "frees_for", "frees_against", "clangers", "turnovers", "clearances", "inside50s")
 dirs <- c(`2025` = file.path("data-raw", "cache-stat-preds"), `2026` = file.path("data-raw", "cache-stat-preds-2026"))
 out_dir <- file.path("data-raw", "cache-stat-preds-files"); dir.create(out_dir, showWarnings = FALSE)
 ship <- fread(file.path(dirs[["2026"]], "ship_decision_2026.csv"))
@@ -72,7 +72,7 @@ for (yr in c(2025L, 2026L)) {
   r <- rbindlist(rows)
   r <- merge(r, tq, by = c("match_id", "player_id"))
   r <- merge(r, feat, by = c("match_id", "player_id"))
-  stopifnot(nrow(r) == 12L * c(`2025` = 9931L, `2026` = 10028L)[[as.character(yr)]])
+  stopifnot(nrow(r) == length(STATS) * c(`2025` = 9931L, `2026` = 10028L)[[as.character(yr)]])
   r[, `:=`(generated_utc = generated, asof_date = as.character(sr_ref_date), model_version = MODEL_VERSION, kind = "backtest",
            horizon = 1L, team_id = team, opp_team_id = opp, rate_full = mean / pmax(exp_exposure, 0.05))]
   setcolorder(r, c("generated_utc", "asof_date", "model_version", "kind", "season", "round", "match_id", "horizon",

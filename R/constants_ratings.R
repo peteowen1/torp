@@ -885,31 +885,25 @@ PSR_CENTRE_ON_LISTED <- FALSE
 
 #' Which position published PSR compares each player with
 #'
-#' \code{"listed"}: his listed position for that season
-#' (\code{.attach_season_listing()}) -- the key EPR centres on and
-#' \code{torp_ratings} presents under, so PSR is read under the same label it
-#' was centred on. Every producer of PUBLISHED PSR
+#' \code{"career"}: \code{pos_group}, his most common registered position over
+#' his career -- matching the stat profile's actual position and the key the
+#' match model uses. Every producer of PUBLISHED PSR
 #' -- \code{psr-data}, \code{torp_ratings}, \code{psr_ratings()},
 #' \code{calculate_torp_ratings()}, \code{get_lineup_ratings()} -- passes this
-#' as \code{psr_centre}. The match model does not: it passes \code{"career"}
-#' (\code{pos_group}, his most common registered position over his career).
+#' as \code{psr_centre}.
 #'
-#' Decided by Pete 2026-10-11 (Thread G) after walking real 2026 rows: 136 of
-#' 669 players' career position differed from their 2026 listing, worth up to
-#' about 2.4 TORP for converted players (Jack Silvagni, a career key forward now
-#' a key defender, about 2 low). As match-model inputs both alternatives cost
-#' MAE (listed +0.382, ws9; weekly +0.199, ws31), so the model keeps career.
-#'
-#' Why listed and not weekly: built first, the weekly team-sheet key roughly
-#' DOUBLED the positional spread read under the listing (mean within-round gap
-#' between listed groups' average PSR, 2026: career 0.679, weekly 1.328),
-#' because each side names only five midfield slots and most listed
-#' midfielders are named on a flank. The listed key removes it by construction.
+#' Reverted from \code{"listed"} to \code{"career"} after the AFL QC audit:
+#' centring on a player's current-season listing subtracted the
+#' \code{KEY_DEFENDER} baseline from a converted player's career
+#' \code{KEY_FORWARD} stat profile, blowing up OSR for relisted players (e.g.
+#' Reef McInnes #1 in AFL OSR at +6.67 despite career forward stats). Career
+#' \code{pos_group} matches the stat profile itself and beat both
+#' \code{"listed"} (-0.382 dMAE, ws9) and \code{"weekly"} (-0.199 dMAE, ws31).
 #'
 #' A named constant rather than a bare argument value so the vintage drift
 #' guard (\code{.rating_defining_constants()}) can see it -- torp#212.
 #' @keywords internal
-PSR_PUBLISHED_CENTRE <- "listed"
+PSR_PUBLISHED_CENTRE <- "career"
 
 #' Whether PSR position centring rescales as well as recentres
 #'

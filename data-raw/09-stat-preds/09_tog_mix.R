@@ -28,7 +28,7 @@ dir.create(out_dir, showWarnings = FALSE)
 N_UPTO <- 48452L + if (EVAL == 2026L) 10028L else 0L   # rows in seasons 2021..EVAL
 N_FROM23 <- 2L * 9931L + (EVAL == 2026L) * 9931L + N_EVAL   # rows in seasons 2023..EVAL
 STATS <- c("disposals", "kicks", "handballs", "marks", "tackles", "goals", "behinds", "hitouts",
-           "frees_for", "frees_against", "clangers", "turnovers")
+           "frees_for", "frees_against", "clangers", "turnovers", "clearances", "inside50s")
 Q <- 20L; QS <- (seq_len(Q) - 0.5) / Q
 MU_FLOOR <- 1e-3
 

@@ -117,16 +117,31 @@ add_epv_vars <- function(df, reference_date = Sys.Date()) {
 
 #' Add Win Probability Variables
 #'
-#' Adds win probability (WP) and win probability added (WPA) variables
-#' using the XGBoost WP model.
+#' Adds win probability (WP) and win probability added (WPA) variables using
+#' either the legacy XGBoost WP model (default, \code{wp_model = NULL}) or a
+#' structural home-frame WP model from \code{\link{train_wp_structural}}.
 #'
 #' @param df A dataframe containing play-by-play data.
+#' @param wp_model Optional \code{torp_wp_structural} object returned by
+#'   \code{\link{train_wp_structural}}. When \code{NULL} (default), uses
+#'   \code{get_wp_preds(df)}.
+#' @param threat_mode How live ball threat enters when \code{wp_model} is a
+#'   \code{torp_wp_structural} model: \code{"epv_shift"} (default),
+#'   \code{"exact5"}, or \code{"board_only"}. Ignored when \code{wp_model} is
+#'   \code{NULL}.
+#' @param add_neutral Logical, default \code{FALSE}. When \code{TRUE} and
+#'   \code{wp_model} is a \code{torp_wp_structural} model, also adds
+#'   team-agnostic \code{wp_neutral} and exact-conserving \code{wpa_neutral}
+#'   (evaluated at \code{pred_margin = 0}).
 #'
 #' @return A dataframe with additional win probability-related variables.
 #' @export
 #' @importFrom dplyr mutate case_when lead group_by ungroup bind_cols arrange
 #' @importFrom cli cli_abort cli_warn
-add_wp_vars <- function(df) {
+add_wp_vars <- function(df,
+                        wp_model = NULL,
+                        threat_mode = c("epv_shift", "exact5", "board_only"),
+                        add_neutral = FALSE) {
   if (!is.data.frame(df)) {
     cli::cli_abort("Input 'df' must be a data frame.")
   }
@@ -135,30 +150,59 @@ add_wp_vars <- function(df) {
     cli::cli_abort("Input data frame cannot be empty.")
   }
 
-  wp_preds <- get_wp_preds(df)
-  colnames(wp_preds) <- "wp"
-
-  if (nrow(wp_preds) != nrow(df)) {
-    cli::cli_abort("Prediction count mismatch: expected {nrow(df)}, got {nrow(wp_preds)}")
+  use_structural <- inherits(wp_model, "torp_wp_structural")
+  if (!is.null(wp_model) && !use_structural) {
+    cli::cli_abort("{.arg wp_model} must be NULL or a {.cls torp_wp_structural} object.")
   }
 
-  pbp_final <- dplyr::bind_cols(df, wp_preds)
+  pbp_final <- df
+  if (use_structural) {
+    threat_mode <- match.arg(threat_mode)
+    pbp_final$wp <- predict_wp_structural(
+      wp_model, pbp_final, threat_mode = threat_mode, team_agnostic = FALSE
+    )
+    if (isTRUE(add_neutral)) {
+      pbp_final$wp_neutral <- predict_wp_structural(
+        wp_model, pbp_final, threat_mode = threat_mode, team_agnostic = TRUE
+      )
+    }
+  } else {
+    wp_preds <- get_wp_preds(df)
+    colnames(wp_preds) <- "wp"
 
+    if (nrow(wp_preds) != nrow(df)) {
+      cli::cli_abort("Prediction count mismatch: expected {nrow(df)}, got {nrow(wp_preds)}")
+    }
+    if ("wp" %in% names(pbp_final)) pbp_final$wp <- NULL
+    pbp_final <- dplyr::bind_cols(pbp_final, wp_preds)
+  }
+
+  has_order <- "display_order" %in% names(pbp_final)
   pbp_final <- pbp_final |>
     dplyr::group_by(.data$match_id) |>
-    dplyr::arrange(.data$period, .data$period_seconds) |>
+    dplyr::arrange(
+      .data$period, .data$period_seconds,
+      if (has_order) .data$display_order else dplyr::row_number()
+    ) |>
     dplyr::mutate(
-      wp = round(pmax(0.001, pmin(0.999, .data$wp)), 5),
+      wp = if (use_structural) {
+        pmax(0.001, pmin(0.999, .data$wp))
+      } else {
+        round(pmax(0.001, pmin(0.999, .data$wp)), 5)
+      },
 
       # last row of each match gets wp_next == wp, so its wpa is 0 by construction
       wp_next = dplyr::lead(.data$wp, default = dplyr::last(.data$wp)),
       team_id_next = dplyr::lead(.data$team_id_mdl, default = dplyr::last(.data$team_id_mdl)),
 
-      wpa = round(dplyr::case_when(
-        .data$team_id_next == .data$team_id_mdl ~ .data$wp_next - .data$wp,
-        .data$team_id_next != .data$team_id_mdl ~ (1 - .data$wp_next) - .data$wp,
-        TRUE ~ 0
-      ), 5),
+      wpa = {
+        raw_wpa <- dplyr::case_when(
+          .data$team_id_next == .data$team_id_mdl ~ .data$wp_next - .data$wp,
+          .data$team_id_next != .data$team_id_mdl ~ (1 - .data$wp_next) - .data$wp,
+          TRUE ~ 0
+        )
+        if (use_structural) raw_wpa else round(raw_wpa, 5)
+      },
 
       wp_category = dplyr::case_when(
         .data$wp >= 0.8 ~ "very_likely",
@@ -169,8 +213,25 @@ add_wp_vars <- function(df) {
       ),
 
       high_leverage = abs(.data$wpa) >= 0.05 |
-                     (.data$wp >= 0.2 & .data$wp <= 0.8),
+                     (.data$wp >= 0.2 & .data$wp <= 0.8)
+    )
 
+  if (use_structural && isTRUE(add_neutral)) {
+    pbp_final <- pbp_final |>
+      dplyr::mutate(
+        wp_neutral = pmax(0.001, pmin(0.999, .data$wp_neutral)),
+        wpn_next = dplyr::lead(.data$wp_neutral, default = dplyr::last(.data$wp_neutral)),
+        wpa_neutral = dplyr::case_when(
+          .data$team_id_next == .data$team_id_mdl ~ .data$wpn_next - .data$wp_neutral,
+          .data$team_id_next != .data$team_id_mdl ~ (1 - .data$wpn_next) - .data$wp_neutral,
+          TRUE ~ 0
+        ),
+        wpn_next = NULL
+      )
+  }
+
+  pbp_final <- pbp_final |>
+    dplyr::mutate(
       wp_next = NULL,
       team_id_next = NULL
     ) |>

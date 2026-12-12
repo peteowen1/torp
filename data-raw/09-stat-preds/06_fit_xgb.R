@@ -59,7 +59,7 @@ ft[, `:=`(bm_rating = log(pmax(mu_rating, FLOOR_MU)), bm_scratch = log(pmax(exp_
 
 # Features: a whitelist, then guards ----
 CORE <- c("disposals", "kicks", "handballs", "marks", "tackles", "goals", "behinds", "hitouts",
-          "frees_for", "frees_against", "clangers", "turnovers")
+          "frees_for", "frees_against", "clangers", "turnovers", "clearances", "inside50s")
 nm <- names(ft)
 feat <- nm[grepl("^sr_.*_rating$|_last[135]$|^opp_conc_ratio_|^team_rate_ratio_|^sr_(n|wt)_(games|80s)$|^sr_.*_(n80s|wt80s)$", nm)]
 feat <- c(feat, intersect(c("home", "is_sub", "is_bench", "games_before", "tog_last3_mean", "days_since_last",

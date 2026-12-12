@@ -126,6 +126,7 @@ reference:
     contents:
       - aggregate_team_stat_ratings
       - estimate_player_stat_ratings
+      - forecast_player_stats
       - get_player_stat_ratings
       - player_stat_rating_profile
       - print.torp_stat_rating_profile

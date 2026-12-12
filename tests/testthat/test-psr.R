@@ -525,3 +525,46 @@ test_that("explain_player_game resolves coefficients by comp and warns when the 
                                 season = 2026L, per80 = FALSE, comp = "AFLW"))))
   expect_equal(res2$psv$psv, 20)
 })
+
+test_that("shipped dsr_coefficients.csv restricts DSR to defensive stats with clean signs", {
+  dsr_path <- torp:::.find_psr_coef_path("dsr_coefficients.csv", comp = "AFLM")
+  expect_true(nzchar(dsr_path) && file.exists(dsr_path))
+  dsr <- utils::read.csv(dsr_path, stringsAsFactors = FALSE)
+  nz <- dsr[dsr$beta != 0, , drop = FALSE]
+  expect_gt(nrow(nz), 0L)
+  # Offensive territory/scoring stats must have zero DSR weight
+  off_stats <- c("inside50s", "marks_inside50", "goals", "behinds",
+                 "shots_at_goal", "score_involvements", "contested_possessions")
+  expect_true(all(dsr$beta[dsr$stat_name %in% off_stats] == 0))
+  # Positive defensive stats >= 0, negative defensive stats <= 0
+  pos_def <- c("intercepts", "intercept_marks", "spoils", "one_percenters", "tackles", "rebound50s")
+  neg_def <- c("contest_def_losses", "frees_against")
+  expect_true(all(dsr$beta[dsr$stat_name %in% pos_def] >= 0))
+  expect_true(all(dsr$beta[dsr$stat_name %in% neg_def] <= 0))
+  expect_gt(dsr$beta[dsr$stat_name == "intercepts"], 0)
+  expect_gt(dsr$beta[dsr$stat_name == "one_percenters"], 0)
+  expect_lt(dsr$beta[dsr$stat_name == "contest_def_losses"], 0)
+})
+
+test_that("calculate_psr_components preserves osr + dsr = psr without inflating low-SD component groups", {
+  skills <- data.table::data.table(
+    player_id = paste0("P", 1:6),
+    player_name = paste0("Player", 1:6),
+    season = 2026L,
+    round = 1L,
+    pos_group = c("KEY_FORWARD", "KEY_FORWARD", "KEY_FORWARD",
+                  "KEY_DEFENDER", "KEY_DEFENDER", "KEY_DEFENDER"),
+    wt_80s = rep(10, 6),
+    goals_rating = c(3.0, 2.0, 1.0, 0.2, 0.05, 0.0),
+    intercepts_rating = c(0.1, 0.0, 0.0, 8.0, 5.0, 2.0)
+  )
+  psr_c <- data.frame(stat_name = c("goals", "intercepts"), beta = c(1, 1), sd = c(1, 1))
+  osr_c <- data.frame(stat_name = c("goals", "intercepts"), beta = c(1, 0), sd = c(1, 1))
+  dsr_c <- data.frame(stat_name = c("goals", "intercepts"), beta = c(0, 1), sd = c(1, 1))
+  res <- calculate_psr_components(skills, psr_c, osr_c, dsr_c, center = TRUE, psr_centre = "career")
+  expect_equal(res$osr + res$dsr, res$psr, tolerance = 1e-12)
+  # P4 (elite defender with 8 intercepts) must outrank P1 (forward with 0.1 intercepts) on DSR
+  expect_gt(res[player_id == "P4"]$dsr, res[player_id == "P1"]$dsr)
+  # P1 (elite forward with 3 goals) must outrank P4 (defender with 0.2 goals) on OSR
+  expect_gt(res[player_id == "P1"]$osr, res[player_id == "P4"]$osr)
+})
