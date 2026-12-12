@@ -9,33 +9,47 @@ forecast_player_stats(
   stats = STAT_PRED_CORE_STATS,
   lineup = NULL,
   sub_tog = STAT_PRED_SUB_TOG,
-  default_tog = 0.8
+  default_tog = 0.8,
+  projection_model = NULL,
+  tog_model = NULL,
+  normalize_team_tog = TRUE
 )
 }
 \arguments{
 \item{skills}{A data.frame or data.table of player stat ratings (e.g. from
 \code{\link{load_player_stat_ratings}}) containing \code{player_id},
-\code{cond_tog_rating}, and \code{<stat>_rating} columns.}
+\code{cond_tog_rating} (or \code{sr_cond_tog_rating}), and
+\code{<stat>_rating} columns.}
 
 \item{stats}{Character vector of stat names to forecast. Defaults to the 14
-core stats: disposals, kicks, handballs, marks, tackles, goals, behinds,
-hitouts, frees_for, frees_against, clangers, turnovers, clearances, and
-inside50s.}
+core stats.}
 
 \item{lineup}{Optional data.frame with \code{player_id} and
 \code{lineup_position} (plus optional \code{match_id} or
-\code{season}/\code{round} keys). Ignored if \code{lineup_position} is
-already present on \code{skills} and \code{lineup} is \code{NULL}.}
+\code{season}/\code{round} keys).}
 
 \item{sub_tog}{Expected TOG fraction for named substitutes
 (\code{lineup_position == "SUB"}), default \code{0.33}.}
 
 \item{default_tog}{Fallback conditional TOG fraction when
 \code{cond_tog_rating} is \code{NA} for a player, default \code{0.80}.}
+
+\item{projection_model}{Optional \code{torp_stat_projection_model} from
+\code{\link{fit_stat_projection_model}}.}
+
+\item{tog_model}{Optional \code{torp_tog_model} from
+\code{\link{fit_expected_tog_model}}. If \code{NULL} and
+\code{projection_model$tog_model} exists, uses the embedded TOG model.}
+
+\item{normalize_team_tog}{Logical. When \code{TRUE} (default) and a full
+named team (\code{>= 20} non-emergency players per \code{match_id} x
+\code{team}) is passed with a \code{tog_model}, rescales predicted
+\code{exp_tog} so each team conserves the physical 18.0 on-field players.}
 }
 \value{
 A \code{data.table} carrying identifier columns, \code{exp_tog},
-and one \code{pred_<stat>} column per available stat.
+optional two-part TOG components (\code{tog_p_exit}, \code{tog_mu_ok},
+\code{tog_mu_exit}), and one \code{pred_<stat>} column per available stat.
 }
 \description{
 Computes expected per-game stat counts for players by multiplying each
@@ -45,6 +59,13 @@ substitutes (\code{lineup_position == "SUB"}) to \code{sub_tog} (default
 \code{0.33}) and emergencies (\code{"EMERG"}) to \code{0}.
 }
 \details{
+When an optional \code{projection_model} (from
+\code{\link{fit_stat_projection_model}}) and/or \code{tog_model} (from
+\code{\link{fit_expected_tog_model}}) is supplied, applies the OOS-validated
+two-part expected TOG\% model (with optional physical 18-player on-field team
+conservation) and empirical-Bayes shrunk Poisson matchup, usage-vacuum,
+specialist-role, and roof-adjusted weather adjustments.
+
 Refuses unconditional \code{pred_tog} (from \code{torp_ratings}, which
 includes squad-selection probability) so named-player forecasts are never
 silently deflated.

@@ -127,6 +127,16 @@ reference:
       - aggregate_team_stat_ratings
       - estimate_player_stat_ratings
       - forecast_player_stats
+      - compute_causal_stat_matchup_features
+      - compute_causal_usage_features
+      - fit_expected_tog_model
+      - predict_expected_tog
+      - fit_stat_projection_model
+      - predict_stat_probabilities
+      - compute_causal_team_stat_features
+      - fit_team_stat_model
+      - forecast_team_stats
+      - reconcile_player_to_team_stats
       - get_player_stat_ratings
       - player_stat_rating_profile
       - print.torp_stat_rating_profile
