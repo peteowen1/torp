@@ -900,18 +900,6 @@ calculate_torp <- function(epr_df, psr_df, epr_weight = TORP_EPR_WEIGHT) {
 epr_ratings <- calculate_epr
 
 
-#' Deprecated: use \code{\link{calculate_epr}} or \code{\link{torp_ratings}}
-#'
-#' @param ... Arguments passed to \code{\link{calculate_epr}}.
-#' @return See \code{\link{calculate_epr}}.
-#' @keywords internal
-#' @export
-calculate_torp_ratings <- function(...) {
-  cli::cli_warn("{.fn calculate_torp_ratings} is deprecated. Use {.fn calculate_epr} for EPR-only or {.fn torp_ratings} for the full TORP blend.")
-  calculate_epr(...)
-}
-
-
 #' PSR Ratings (Player Skill Rating)
 #'
 #' Computes skill-based ratings for each player-round: \code{psr} (margin-based
