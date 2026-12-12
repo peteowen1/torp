@@ -74,6 +74,20 @@ add_epv_team_vars_dt <- function(dt, grp) {
   )]
   dt[, points_diff := pos_points - opp_points]
 
+  # Recompute label_wp after team_id_mdl and home update so stoppage rows whose
+  # lead team changed during EPV filtering do not keep an inverted WP label.
+  if (all(c("home_score", "away_score") %in% names(dt))) {
+    dt[, label_wp := data.table::fcase(
+      home_score > away_score & home == 1L, 1,
+      home_score == away_score & home == 1L, 0.5,
+      home_score < away_score & home == 1L, 0,
+      home_score > away_score & home == 0L, 0,
+      home_score == away_score & home == 0L, 0.5,
+      home_score < away_score & home == 0L, 1,
+      default = NA_real_
+    )]
+  }
+
   # --- Mirror neutralised (issue #92 sweep) ---
   # The `mirror` was a SECOND frame-normalisation heuristic: 7 throw-in-based
   # fcase conditions keyed on sign(x) vs neighbouring throw-ins that flipped a

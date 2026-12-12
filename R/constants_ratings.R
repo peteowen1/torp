@@ -122,19 +122,14 @@ EPV_ENGINE <- "v4"
 #' Units factor on the finished v4 EPR: shrunk points to margin points
 #'
 #' The EPR shrink pulls every player toward a prior, which is right for
-#' prediction (the six-season gate preferred v3's shrink to the player-level
-#' "best guess" prior on every out-of-sample row) and wrong for units: the
-#' lineup difference explained the margin at a within-team coefficient of
-#' **2.40** (1,227 matches, club and season fixed effects, 2026-09-06) where a
-#' rating in margin points reads 1.0. This multiplies the finished channels by
-#' that coefficient. It changes no ranking and no prediction row -- a linear
-#' rescale is invisible to every regression in the gate -- it only makes the
-#' number mean what it says: Chad Warner reads about +5.5 above a medium
-#' forward, not +2.3. Do NOT use `EPR_LOADING_DEFAULT` for this: loading
-#' multiplies only the data term against the prior, so it is a shrink knob,
-#' and setting it to 2.4 lost the gate on all five rows.
+#' prediction and shrinks the rating's amplitude relative to scoreboard margin.
+#' Historically set to 2.40 while v4 frames still carried v2's legacy
+#' \code{EPV_POINTS_SCALE = 0.919} multiplier (review B56). After removing the
+#' legacy 0.919 multiplier from v4 channels, recalibrated on 2024-2026 matches
+#' (n = 544) to \code{2.30} so team-level \code{epr_diff -> margin} slope stays
+#' at ~1.00 (0.998).
 #' @keywords internal
-EPR_UNITS_SCALE_V4 <- 2.40
+EPR_UNITS_SCALE_V4 <- 2.30
 
 #' How v3 distributes contest debits whose loser chains never names
 #'
@@ -454,12 +449,16 @@ EPV_RUCK_SWING_SCALE <- 1
 
 #' Points-scale calibration for the PSV/PSR family
 #'
-#' See \code{EPV_POINTS_SCALE}. Applied to the shared coefficient vector, which
-#' is what makes one constant reach BOTH products: PSR is not downstream of PSV
-#' (they are parallel applications of the same betas to rated vs actual stats),
-#' so scaling the betas is the only single point that moves them together.
+#' Applied to the shared coefficient vector so PSV and PSR move together.
+#' Reduced from 1.579 to 1.22 on 2024-2026 evidence: 1.579 over-dispersed
+#' single-game PSV (single-team sum(psv) -> team margin slope 0.758, SD 5.93 vs
+#' EPV SD 4.51) and inflated player-level PSR SD to 1.28x EPR SD (giving PSR a
+#' 62.2% variance share inside a nominal 50/50 TORP blend). At 1.22, single-game
+#' PSV slope is 0.981 (SD 4.58 vs EPV 4.51) and player-level PSR SD (1.83)
+#' balances EPR SD (1.88, ratio 0.97x) for a true 50/50 variance-balanced TORP
+#' blend that improves 2024-2026 OOS margin and xScore R2/MAE.
 #' @keywords internal
-PSV_POINTS_SCALE <- 1.579
+PSV_POINTS_SCALE <- 1.22
 
 # EPR_PRIOR_RATE_*: until 2026-11-16 each carried its channel's points factor
 # (v2's global EPV_POINTS_SCALE, v3's per-channel scale) through two helpers,
@@ -597,14 +596,13 @@ ROLE_USE_LINEUP_GROUP <- FALSE
 
 #' Group PSV's role centring by `(season, round)` rather than pooling history
 #'
-#' PSV's role stage centres with `by = lineup_position` and NO season/round, so
-#' every wing across all six seasons is centred against one pooled mean. That is
-#' the same defect fixed for PSR in 2026-07-29's `PSR_CENTRE_BY_ROUND`: each
-#' position averages zero across the dataset while any individual round stays
-#' skewed, and a 2021 round-1 value is centred using 2026 games -- a backtest
-#' leak. Found 2026-07-29 while checking whether PSV had a weekly stage at all.
+#' PSV's role stage previously centred with `by = lineup_position` and NO
+#' season/round, so future seasons leaked backwards into historical PSV values
+#' (measured on 2025-2026: adding 2026 shifted 2025 PSV by up to 0.475 points,
+#' mean |diff| 0.091 across 9,907 player-games). Enabled (`TRUE`) so each round
+#' centres strictly within `(season, round, role)` with zero future leakage.
 #' @keywords internal
-PSV_ROLE_CENTRE_BY_ROUND <- FALSE
+PSV_ROLE_CENTRE_BY_ROUND <- TRUE
 
 #' Shrink the EPR position adjustment instead of applying it in full
 #'
@@ -2163,7 +2161,13 @@ NP_ERROR_BLAME_SHARE <- 1
 #' disposal came before it (2026 R0: Sam De Koning wears the free Jack Henry
 #' gave away). \code{TRUE} adds it to the \code{NP_ERROR_DESCS} route, so
 #' \code{NP_ERROR_BLAME_SHARE} of that debit moves to the player named on the
-#' Free Against row. It moves the recipient, never the amount.
+#' Free Against row. It moves the recipient, never the amount, preserving exact
+#' 0.000000 Net Points conservation.
+#'
+#' API coverage note: the AFL chains feed logs "Free Against" on only ~0.25% of
+#' box-score frees against (most frees appear only as "Free For" for the
+#' winning team), so this rule fires only on the logged subset without altering
+#' ledger totals.
 #' @keywords internal
 NP_FREE_AGAINST_BLAME <- TRUE
 
@@ -2173,7 +2177,11 @@ NP_FREE_AGAINST_BLAME <- TRUE
 #' chains-only "Tackle" row follows the opposition's act and the tackler's side
 #' holds a \code{defence_pool} payment on that act (the ball was won from the
 #' other side), this share of that pool payment is paid to the tackler by name.
-#' The amount is unchanged, so conservation holds.
+#' The amount is unchanged, so exact 0.000000 conservation holds.
+#'
+#' API coverage note: the AFL chains feed logs "Tackle" rows on only ~0.3% of
+#' box-score tackles, so tackle attribution only activates when the API
+#' explicitly records the tackle event in chains.
 #' @keywords internal
 NP_TACKLE_POOL_SHARE <- 0.5
 

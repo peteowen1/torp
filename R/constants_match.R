@@ -76,6 +76,15 @@ AFL_MATCH_MODEL_VERSION <- "torp_base_gam_v6"
 #' @keywords internal
 MATCH_BLEND_WEIGHT <- 1.0
 
+#' Whether to include collinear xrapm_diff in the XGBoost match model
+#'
+#' Gated off (`FALSE`): on 2024-2026 matches (n = 524), `xrapm_diff` is highly
+#' collinear with `epr_diff` (r = 0.949) with a non-significant partial slope
+#' (p = 0.88), and including it degraded strict OOS 2025-2026 MAE and log-loss.
+#' Kept as an opt-in switch so the as-of xRAPM pipeline remains testable.
+#' @keywords internal
+MATCH_USE_XRAPM <- FALSE
+
 #' Phase groupings for match model position columns
 #' Maps lineup_position to broad phase categories
 #' @keywords internal

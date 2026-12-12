@@ -15,7 +15,9 @@ test_that("EPV_ENGINE is pinned to the engine we intend to publish", {
 })
 
 test_that("the v4 units factor is the measured within-team coefficient, and the shrink is linear", {
-  expect_equal(EPR_UNITS_SCALE_V4, 2.40)
+  # Recalibrated from 2.40 to 2.30 after removing legacy v2 EPV_POINTS_SCALE = 0.919
+  # from v4 channels (review B56) so team epr_diff -> margin slope stays ~1.00.
+  expect_equal(EPR_UNITS_SCALE_V4, 2.30)
   # scaling the finished rating cannot reorder anyone; scaling the data term
   # (loading) changes the shrink -- the two must not be confused
   r <- torp:::.bayesian_shrink(c(10, 20), c(5, 5), 1, 4, -0.7)

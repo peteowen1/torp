@@ -135,7 +135,8 @@ get_player_game_ratings <- function(match = NULL,
   # kept an `!all(scale == 1)` fall-through that had already been removed as a
   # bug from the copy in player_credit.R.
   .ch <- c("epv_recv_adj", "epv_disp_adj", "epv_spoil_adj", "epv_hitout_adj")
-  if (.use_per_channel_scale(.frame_epv_engine(player_epv, "player EPV frame"))) {
+  .eng <- .frame_epv_engine(player_epv, "player EPV frame")
+  if (.use_per_channel_scale(.eng)) {
     for (cc in .ch) {
       k <- EPV3_POINTS_SCALE[[EPV_CHANNEL_SCALE_KEYS[[sub("_adj$", "", cc)]]]]
       if (is.finite(k)) player_epv[, (cc) := get(cc) * k]
@@ -145,7 +146,7 @@ get_player_game_ratings <- function(match = NULL,
     .finite_all <- Reduce(`&`, lapply(.ch, function(cc) is.finite(player_epv[[cc]])))
     player_epv[, epv_adj := rowSums(as.matrix(.SD), na.rm = TRUE), .SDcols = .ch]
     if (sum(!.finite_all) > 0) player_epv[!.finite_all, epv_adj := NA_real_]
-  } else if (is.finite(EPV_POINTS_SCALE) && !isTRUE(all.equal(EPV_POINTS_SCALE, 1))) {
+  } else if (!identical(.eng, "v4") && is.finite(EPV_POINTS_SCALE) && !isTRUE(all.equal(EPV_POINTS_SCALE, 1))) {
     for (cc in c("epv_adj", .ch)) player_epv[, (cc) := get(cc) * EPV_POINTS_SCALE]
   }
 

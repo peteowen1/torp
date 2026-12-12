@@ -79,7 +79,7 @@ utils::globalVariables(c(
   "torp_value", "torp_value_p80",
 
   # data.table join prefixes
-  "i.epr", "i.torp_shift_away", "i.torp_shift_home",
+  "i.epr", "i.torp_shift_away", "i.torp_shift_home", "i.pred_margin", ".mid_chr", "pred_margin",
 
   # Model evaluation variables
   "auc", "log_loss", "bin", "pred_decile", "estimate", "result",

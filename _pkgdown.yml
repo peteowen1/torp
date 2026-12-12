@@ -71,6 +71,9 @@ reference:
     contents:
       - add_epv_vars
       - add_wp_vars
+      - add_wp_prematch_strength
+      - train_wp_structural
+      - predict_wp_structural
       - add_shot_vars
       - add_weather_to_preds
       - format_predictions_blog

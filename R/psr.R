@@ -620,7 +620,7 @@ calculate_psv <- function(player_stats, coef_df, tog_adjust = TRUE, center = TRU
   # position averages zero across the dataset while any single round stays
   # skewed -- and a 2021 value is centred using 2026 games. Same defect as the
   # one PSR_CENTRE_BY_ROUND fixed. This flag adds the (season, round) grouping.
-  .psv_role_by <- if (isTRUE(PSV_ROLE_CENTRE_BY_ROUND)) {
+  .psv_role_by <- if (center && isTRUE(PSV_ROLE_CENTRE_BY_ROUND)) {
     rc <- intersect(c("round", "round_number"), names(dt))[1]
     if (is.na(rc) || !"season" %in% names(dt)) {
       cli::cli_abort(c(
