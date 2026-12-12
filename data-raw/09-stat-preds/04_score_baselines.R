@@ -36,11 +36,13 @@ HOLDOUT <- EVAL + 1L
 LINES <- list(disposals = c(10, 15, 20, 25, 30), kicks = c(6, 9, 12), handballs = c(3, 6, 9),
               marks = c(2, 4, 6), tackles = c(1, 2, 4), goals = c(1, 2, 3), behinds = c(1, 2),
               hitouts = c(1, 20, 30), frees_for = c(1, 2), frees_against = c(1, 2),
-              clangers = c(1, 2, 4), turnovers = c(1, 3, 4))
+              clangers = c(1, 2, 4), turnovers = c(1, 3, 4),
+              clearances = c(1, 3, 5), inside50s = c(1, 3, 5))
 ANCHOR <- list(disposals = c(15.83, 0.002), kicks = c(9.45, 0.007), handballs = c(6.38, 0.024),
                marks = c(4.06, 0.053), tackles = c(2.60, 0.144), goals = c(0.53, 0.672),
                behinds = c(0.37, 0.724), hitouts = c(1.60, 0.888), frees_for = c(0.82, 0.466),
-               frees_against = c(0.82, 0.467), clangers = c(2.53, 0.112), turnovers = c(2.98, 0.085))
+               frees_against = c(0.82, 0.467), clangers = c(2.53, 0.112), turnovers = c(2.98, 0.085),
+               clearances = c(1.61, 0.449), inside50s = c(2.29, 0.184))
 args <- commandArgs(trailingOnly = TRUE)
 stats <- if (length(args)) args else "disposals"
 stopifnot(all(stats %in% names(LINES)))

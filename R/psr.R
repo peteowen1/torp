@@ -216,6 +216,11 @@
 #'   is the production behaviour. Exists for walk-forward backtests (the honest
 #'   backfill, torpverse/docs/plans/HONEST-BACKFILL-2021-2025.md), where pooling
 #'   over the whole table lets later seasons set the scale of earlier ones.
+#' @param standardise Logical. Rescale within-position SD to the pooled SD
+#'   after centring. Defaults to \code{PSR_POSITION_STANDARDISE}. Set to
+#'   \code{FALSE} for OSR/DSR component arms so a position with near-zero
+#'   natural spread in one side of the ball (e.g. key defenders on OSR or key
+#'   forwards on DSR) is not inflated several-fold.
 #' @return A data.table with columns: \code{player_id}, \code{player_name},
 #'   \code{season}, \code{round}, \code{pos_group}, \code{psr_raw}, \code{psr}.
 #'
@@ -225,7 +230,8 @@ calculate_psr <- function(skills, coef_df, center = TRUE,
                           listed_pos = NULL,
                           centre_on_listed = PSR_CENTRE_ON_LISTED,
                           psr_centre = c("career", "listed", "weekly"),
-                          ref_before_season = NULL) {
+                          ref_before_season = NULL,
+                          standardise = PSR_POSITION_STANDARDISE) {
   psr_centre <- match.arg(psr_centre)
   dt <- data.table::as.data.table(skills)
   key_needed <- switch(psr_centre, listed = "listed_pos_group",
@@ -377,7 +383,7 @@ calculate_psr <- function(skills, coef_df, center = TRUE,
   # stops carrying the between-position spread differences that under-disperse
   # key defenders. Mirrors EPV_POSITION_STANDARDISE; see
   # PSR_POSITION_STANDARDISE for why this is separately flagged.
-  if (center && isTRUE(PSR_POSITION_STANDARDISE) && !is.null(psr_pos_col)) {
+  if (center && isTRUE(standardise) && !is.null(psr_pos_col)) {
     w <- if ("wt_80s" %in% names(dt)) dt$wt_80s else rep(1, nrow(dt))
     pooled <- .wtd_sd(dt$psr[.ref], w[.ref])
     dt[, .psr_w := w]
@@ -457,12 +463,14 @@ calculate_psr_components <- function(skills, coef_df, osr_coef_df, dsr_coef_df,
   # shifted to sum to psr below, so centring them on different keys would push
   # the discrepancy into that shift and silently distort the decomposition
   # rather than erroring.
-  # Margin PSR (the authoritative total)
+  # Margin PSR (the authoritative total, with within-position standardisation)
   psr_result <- calculate_psr(skills, coef_df, center = center, centre_by_round = centre_by_round, listed_pos = listed_pos, centre_on_listed = centre_on_listed, psr_centre = psr_centre, ref_before_season = ref_before_season)
 
-  # Raw offensive and defensive scores
-  osr_result <- calculate_psr(skills, osr_coef_df, center = center, centre_by_round = centre_by_round, listed_pos = listed_pos, centre_on_listed = centre_on_listed, psr_centre = psr_centre, ref_before_season = ref_before_season)
-  dsr_result <- calculate_psr(skills, dsr_coef_df, center = center, centre_by_round = centre_by_round, listed_pos = listed_pos, centre_on_listed = centre_on_listed, psr_centre = psr_centre, ref_before_season = ref_before_season)
+  # Raw offensive and defensive scores: centre only (standardise = FALSE) so
+  # positions with tiny natural spread on one side of the ball (key defenders on
+  # OSR, key forwards on DSR) are not inflated by dividing by a near-zero SD.
+  osr_result <- calculate_psr(skills, osr_coef_df, center = center, centre_by_round = centre_by_round, listed_pos = listed_pos, centre_on_listed = centre_on_listed, psr_centre = psr_centre, ref_before_season = ref_before_season, standardise = FALSE)
+  dsr_result <- calculate_psr(skills, dsr_coef_df, center = center, centre_by_round = centre_by_round, listed_pos = listed_pos, centre_on_listed = centre_on_listed, psr_centre = psr_centre, ref_before_season = ref_before_season, standardise = FALSE)
 
   # Additive shift: distribute residual evenly so osr + dsr = psr
   raw_osr <- osr_result$psr

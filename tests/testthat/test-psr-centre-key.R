@@ -93,8 +93,8 @@ test_that(".attach_weekly_pos refuses a join that matches nothing", {
 })
 
 test_that("the published centring key is visible to the vintage drift guard", {
-  expect_identical(PSR_PUBLISHED_CENTRE, "listed")
-  expect_identical(.rating_defining_constants()$PSR_PUBLISHED_CENTRE, "listed")
+  expect_identical(PSR_PUBLISHED_CENTRE, "career")
+  expect_identical(.rating_defining_constants()$PSR_PUBLISHED_CENTRE, "career")
 })
 
 test_that("listed centring compares each player with that season's listing", {

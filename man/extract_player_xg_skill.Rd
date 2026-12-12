@@ -4,11 +4,15 @@
 \alias{extract_player_xg_skill}
 \title{Extract player shooting skill from the shot model}
 \usage{
-extract_player_xg_skill(shot_model = NULL)
+extract_player_xg_skill(shot_model = NULL, active_only = FALSE)
 }
 \arguments{
 \item{shot_model}{Optional fitted shot GAM model. If NULL, loads from
 torpmodels via \code{\link[=load_model_with_fallback]{load_model_with_fallback()}}.}
+
+\item{active_only}{Logical. If \code{TRUE}, filter to players listed in the
+current AFL season's player details. Default \code{FALSE} returns all players
+in the shot model with names resolved across all available seasons.}
 }
 \value{
 A data.table with columns \code{player_id}, \code{player_name}, \code{xg_skill}

@@ -1626,3 +1626,74 @@ test_that("v18 Net Points flags hold their decided values (flag-on paths proven 
   expect_identical(torp:::NP_TACKLE_POOL_SHARE, 0.5)
   expect_identical(torp:::NP_TACKLE_STOPPAGE_SHARE, 0.5)
 })
+
+test_that(".np_team_margin never flips positive defensive spoil credits on conceding rows", {
+  # Synthetic reproduction of CD_M20260140002 ord 202: Home gains +0.156 overall,
+  # while Away defender D1 earns a positive D8 contest_winner spoil (+0.038 in
+  # Away's own frame, i.e. hm = -0.038) alongside an Away defence_pool (+0.038).
+  pbp <- data.table::data.table(
+    match_id = "M_SPOIL",
+    display_order = c(1L, 2L),
+    team = c("Home FC", "Away FC"),
+    home_away = c("Home", "Away")
+  )
+  stats <- data.table::data.table(
+    match_id = "M_SPOIL",
+    player_id = c("H1", "H2", "A1", "A2"),
+    time_on_ground_percentage = c(80, 80, 80, 80),
+    tackles = c(2, 2, 3, 1),
+    intercepts = c(1, 1, 2, 1),
+    one_percenters = c(1, 1, 4, 0)
+  )
+  results <- data.table::data.table(
+    match_id = "M_SPOIL",
+    home_score = 10,
+    away_score = 0
+  )
+  np <- data.table::data.table(
+    match_id = "M_SPOIL",
+    player_id = c("H1", "H2", "A1", "A2"),
+    team = c("Home FC", "Home FC", "Away FC", "Away FC"),
+    np_direct = c(0.156, 0, 0, 0),
+    np_defensive_won = 0,
+    np_contest_won = c(0, 0, 0.038, 0),
+    np_defensive = 0,
+    np_ceded = 0,
+    np_team = 0,
+    np_stoppage = 0,
+    np_residual = 0,
+    net_points = c(0.156, 0, 0.038, 0)
+  )
+  # Row 1: Home gains +0.156 net (v = +0.156), Away has positive spoil + pool
+  # Row 2: Away has positive spoil with NO pool row (edge case)
+  pay <- data.table::data.table(
+    match_id = "M_SPOIL",
+    display_order = c(1L, 1L, 1L, 1L, 2L, 2L),
+    role = c("actor", "receiver", "contest_winner", "defence_pool", "actor", "contest_winner"),
+    team = c("Home FC", "Home FC", "Away FC", "Away FC", "Home FC", "Away FC"),
+    player_id = c("H1", "H2", "A1", NA_character_, "H1", "A1"),
+    hm = c(-0.310, 0.542, -0.038, -0.038, 0.250, -0.050),
+    doubled = c(FALSE, FALSE, FALSE, FALSE, FALSE, FALSE)
+  )
+  data.table::setattr(np, "np_payments", pay)
+
+  tm <- suppressMessages(torp:::.np_team_margin(data.table::copy(np), pbp, stats, results))
+  paid <- data.table::as.data.table(attr(tm, "np_team_margin_payments"))
+  prows <- data.table::as.data.table(attr(tm, "np_team_margin_pool_rows"))
+
+  # A1's spoil credits must remain strictly positive on BOTH rows
+  a1_r1 <- paid[display_order == 1L & player_id == "A1"]$paid
+  a1_r2 <- paid[display_order == 2L & player_id == "A1"]$paid
+  expect_equal(a1_r1, 0.038, tolerance = 1e-12)
+  expect_equal(a1_r2, 0.050, tolerance = 1e-12)
+
+  # Exact row-side conservation: named + pool == -v for Away on both rows
+  v1 <- sum(pay[display_order == 1L]$hm)
+  v2 <- sum(pay[display_order == 2L]$hm)
+  expect_equal(a1_r1 + prows[display_order == 1L & team == "Away FC"]$pool, -v1, tolerance = 1e-12)
+  expect_equal(a1_r2 + prows[display_order == 2L & team == "Away FC"]$pool, -v2, tolerance = 1e-12)
+
+  # Exact team-margin conservation: sum(net_points) == margin for each side
+  expect_equal(sum(tm[team == "Home FC"]$net_points), 10, tolerance = 1e-12)
+  expect_equal(sum(tm[team == "Away FC"]$net_points), -10, tolerance = 1e-12)
+})

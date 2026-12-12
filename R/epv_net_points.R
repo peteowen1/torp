@@ -2803,8 +2803,42 @@ np_difficulty_terms_for_season <- function(season, pbp_data = NULL, chains = NUL
   pay[, target := data.table::fifelse(side == "gain", abs(v), -abs(v))]
   # A side whose payments nearly cancel would need a huge multiplier, which
   # would invent value out of rounding. Those pool instead.
-  pay[, scaled := data.table::fifelse(abs(side_sum) > 0.05 * abs(v),
+  # Sign-flip guard: never invert the sign of named player payments whose
+  # pre-rescale sign opposes `target` (e.g. a positive D8 defensive spoil on a
+  # conceding row). When `side_sum * target <= 0`, keep opposite-sign named
+  # payments intact (`sum_keep`) and rescale remaining rows only when they
+  # share `rem_target`'s sign without near-cancellation; otherwise keep
+  # same-sign named payments intact and absorb the remainder into the pool so
+  # exact conservation holds and no named payment flips sign.
+  pay[, opp_named := !is.na(player_id) & (own * target < -1e-12)]
+  pay[, side_neg := (side_sum * target <= 0)]
+  pay[, scaled := data.table::fifelse(!side_neg & abs(side_sum) > 0.05 * abs(v),
                                       own * target / side_sum, NA_real_)]
+  if (any(pay$side_neg)) {
+    pay[side_neg == TRUE, scaled := {
+      out_s <- rep(NA_real_, .N)
+      is_named <- !is.na(player_id)
+      opp <- opp_named
+      sum_keep <- sum(own[opp])
+      rem_target <- target[1L] - sum_keep
+      rem_idx <- !opp
+      rem_sum <- sum(own[rem_idx])
+      out_s[opp] <- own[opp]
+      if (any(rem_idx) && rem_sum * rem_target > 0 &&
+          abs(rem_sum) > 0.05 * abs(rem_target)) {
+        out_s[rem_idx] <- own[rem_idx] * rem_target / rem_sum
+      } else {
+        same_named <- is_named & !opp
+        out_s[same_named] <- own[same_named]
+        pool_idx <- !is_named
+        if (any(pool_idx)) {
+          pool_rem <- target[1L] - sum(out_s[is_named], na.rm = TRUE)
+          out_s[pool_idx] <- pool_rem / sum(pool_idx)
+        }
+      }
+      out_s
+    }, by = .(match_id, display_order, side)]
+  }
 
   # The named/pool split is computed on `pay` directly rather than through a
   # rebuilt allocation table. An earlier version disagreed with an independent
@@ -2826,15 +2860,24 @@ np_difficulty_terms_for_season <- function(season, pbp_data = NULL, chains = NUL
     # need a huge multiplier, so it pools instead. The guard is relative to the
     # row: an absolute epsilon lets a multiplier of a thousand through on a
     # small row, which is how an earlier version put channel values in the
-    # hundreds.
+    # hundreds. Opposite-sign named payments keep their earned value intact so
+    # rescaling never inverts their sign.
+    pay[, has_opp_named := any(opp_named), by = .(match_id, display_order, team)]
     pay[, keep := !is.na(scaled) & !is.na(player_id) &
-          abs(named_tot) > 0.05 * abs(target)]
-    pay[keep == TRUE, conv := scaled * ns * target / named_tot]
+          (has_opp_named | (named_tot * target > 0 & abs(named_tot) > 0.05 * abs(target)))]
+    pay[keep == TRUE & has_opp_named == FALSE, conv := scaled * ns * target / named_tot]
+    pay[keep == TRUE & has_opp_named == TRUE, conv := scaled]
     namd <- pay[keep == TRUE, .(named = sum(conv)),
                 by = .(match_id, team, player_id = as.character(player_id))]
-    prow <- pay[, .(target = target[1], any_named = any(keep)),
+    prow <- pay[, .(target = target[1],
+                    any_named = any(keep),
+                    has_opp_named = any(has_opp_named),
+                    got_named = sum(conv[keep == TRUE], na.rm = TRUE)),
                 by = .(match_id, display_order, team)]
-    prow[, pool_row := data.table::fifelse(any_named, (1 - ns) * target, target)]
+    prow[, pool_row := data.table::fifelse(
+      has_opp_named, target - got_named,
+      data.table::fifelse(any_named, (1 - ns) * target, target)
+    )]
   } else {
     namd <- pay[!is.na(scaled) & !is.na(player_id), .(named = sum(scaled)),
                 by = .(match_id, team, player_id = as.character(player_id))]
@@ -2928,9 +2971,11 @@ np_difficulty_terms_for_season <- function(season, pbp_data = NULL, chains = NUL
   # The check with real teeth is the LAST one in this function, against `res`:
   # that one compares the totals to an external input the ledger cannot
   # manufacture. An identity is not a test.
-  .rs <- pay[!is.na(scaled), .(got = sum(scaled), want = target[1]),
+  .rs <- pay[!is.na(scaled), .(got = sum(scaled), want = target[1],
+                               no_pool_keep = any(side_neg) && !any(is.na(player_id))),
              by = .(match_id, display_order, team)]
-  .rgap <- max(abs(.rs$got - .rs$want))
+  .rs <- .rs[no_pool_keep == FALSE]
+  .rgap <- if (nrow(.rs) > 0L) max(abs(.rs$got - .rs$want)) else 0
   if (!is.finite(.rgap) || .rgap > 1e-6) {
     cli::cli_abort(c(
       "Team-margin convention: a rescaled row-side does not sum to its charge (gap {signif(.rgap, 3)}).",

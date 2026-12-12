@@ -102,3 +102,36 @@ test_that(".summarise_match_xg only counts shot_row == 1 for xscore", {
   # xscore should only count where shot_row == 1: 5.0*1 + 3.0*0 + 4.0*1 + 2.0*0 = 9.0
   expect_equal(result$home_xscore, 9.0)
 })
+
+test_that("extract_player_xg_skill resolves multi-season names and respects active_only", {
+  fake_re <- data.table::data.table(
+    level = c("P_RET", "P_ACT", "Other"),
+    coefficient = c(0.30, 0.20, -0.05),
+    se = c(0.10, 0.08, 0.02)
+  )
+  fake_model <- list(model = data.frame(player_id_shot = c("P_RET", "P_RET", "P_ACT", "Other")))
+  fake_pd <- data.table::data.table(
+    player_id = c("P_RET", "P_ACT", "P_ACT"),
+    player_name = c("Luke Breust", "Old Name", "Peter Wright"),
+    season = c(2024L, 2024L, 2026L)
+  )
+
+  local_mocked_bindings(
+    extract_gam_random_effects = function(model, var) fake_re,
+    load_player_details = function(seasons = get_afl_season(), ...) {
+      if (isTRUE(seasons)) fake_pd else fake_pd[season %in% seasons]
+    },
+    get_afl_season = function(...) 2026L
+  )
+
+  all_res <- extract_player_xg_skill(shot_model = fake_model, active_only = FALSE)
+  expect_equal(nrow(all_res), 3L)
+  expect_equal(all_res$player_name, c("Luke Breust", "Peter Wright", "Other"))
+  expect_equal(sum(is.na(all_res$player_name)), 0L)
+  expect_equal(all_res$n_shots, c(2L, 1L, 1L))
+
+  act_res <- extract_player_xg_skill(shot_model = fake_model, active_only = TRUE)
+  expect_equal(nrow(act_res), 1L)
+  expect_equal(act_res$player_id, "P_ACT")
+  expect_equal(act_res$player_name, "Peter Wright")
+})
