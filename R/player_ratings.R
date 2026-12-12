@@ -539,13 +539,20 @@ calculate_epr_stats_batch <- function(player_game_data = NULL,
     dplyr::left_join(fix_summary, by = c("season", "round")) |>
     dplyr::mutate(
       age = lubridate::decimal_date(lubridate::as_date(.data$ref_date)) -
-        lubridate::decimal_date(lubridate::as_date(.data$date_of_birth))
+        lubridate::decimal_date(lubridate::as_date(.data$date_of_birth)),
+      # Collapse 7-level player_details position to the 6-level canonical
+      # position_group taxonomy (docs/reference/POSITIONS.md), matching
+      # player_game_data and player_game_ratings and eliminating the
+      # MIDFIELDER_FORWARD mean PSR anomaly.
+      position_group = dplyr::if_else(.data$position == "MIDFIELDER_FORWARD",
+                                      "MEDIUM_FORWARD",
+                                      .data$position)
     ) |>
     dplyr::select(
       player_id = "player_id", player_name = "player_name.x", age = "age", team = "team",
       epr = "epr", epr_recv = "epr_recv", epr_disp = "epr_disp",
       epr_spoil = "epr_spoil", epr_hitout = "epr_hitout",
-      position_group = "position", season = "season", round = "round", gms = "gms", wt_gms = "wt_gms", wt_tog = "wt_tog",
+      position_group = "position_group", season = "season", round = "round", gms = "gms", wt_gms = "wt_gms", wt_tog = "wt_tog",
       wt_gms_recv = "wt_gms_recv", wt_gms_disp = "wt_gms_disp",
       wt_gms_spoil = "wt_gms_spoil", wt_gms_hitout = "wt_gms_hitout",
       pred_tog = "pred_tog",
@@ -898,18 +905,6 @@ calculate_torp <- function(epr_df, psr_df, epr_weight = TORP_EPR_WEIGHT) {
 #'
 #' @export
 epr_ratings <- calculate_epr
-
-
-#' Deprecated: use \code{\link{calculate_epr}} or \code{\link{torp_ratings}}
-#'
-#' @param ... Arguments passed to \code{\link{calculate_epr}}.
-#' @return See \code{\link{calculate_epr}}.
-#' @keywords internal
-#' @export
-calculate_torp_ratings <- function(...) {
-  cli::cli_warn("{.fn calculate_torp_ratings} is deprecated. Use {.fn calculate_epr} for EPR-only or {.fn torp_ratings} for the full TORP blend.")
-  calculate_epr(...)
-}
 
 
 #' PSR Ratings (Player Skill Rating)

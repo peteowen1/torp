@@ -353,6 +353,8 @@
     EPV_CHANNEL_SCALE_KEYS = as.list(EPV_CHANNEL_SCALE_KEYS),
     EPV_RUCK_SWING_SCALE = EPV_RUCK_SWING_SCALE,
     EPV_WEIGHT_DECAY_DAYS = EPV_WEIGHT_DECAY_DAYS,
+    PSV_POINTS_SCALE = PSV_POINTS_SCALE,
+    PSV_ROLE_CENTRE_BY_ROUND = PSV_ROLE_CENTRE_BY_ROUND,
     # A real `loading` default (player_ratings.R, psr.R), at identity 1.0.
     EPR_LOADING_DEFAULT = EPR_LOADING_DEFAULT,
     # B69 (v18). Moves only the published dream_team_points_* and

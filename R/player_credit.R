@@ -355,18 +355,10 @@ centre_epv_by_position <- function(pgd, channels = EPV_LEVEL_CENTRE_CHANNELS) {
     }
     scaled_msg <- paste(scaled, collapse = ", ")
     cli::cli_alert_info("Applied per-channel points scale: {scaled_msg}")
-  } else if (is.finite(EPV_POINTS_SCALE) && !isTRUE(all.equal(EPV_POINTS_SCALE, 1))) {
-    if (identical(frame_engine, "v4")) {
-      # v4 is already in margin points (the ledger sums to the margin, and
-      # the prior's points scale is 1 for v4), yet this branch applies
-      # v2's global 0.919 to the data term while the shrinkage prior stays
-      # unscaled -- the mismatch the comment above warns about. NOT changed
-      # here: doing so moves every published v4 rating, and EPR_UNITS_SCALE_V4
-      # (2.40) was fitted with the 0.919 in. Flagged for an owner decision
-      # (review B56; same fall-through in analyze_match.R).
-      cli::cli_alert_warning(
-        "v4 frame is being scaled by v2's global EPV_POINTS_SCALE ({EPV_POINTS_SCALE}); v4 channels are already in margin points (review B56).")
-    }
+  } else if (!identical(frame_engine, "v4") && is.finite(EPV_POINTS_SCALE) && !isTRUE(all.equal(EPV_POINTS_SCALE, 1))) {
+    # v4 Net Points channels are already in scoreboard margin points (1.0x),
+    # matching the unscaled shrinkage priors EPR_PRIOR_RATE_*. Only legacy
+    # non-v4 frames apply v2's global EPV_POINTS_SCALE (review B56 resolved).
     for (cc in cols) dt[, (cc) := get(cc) * EPV_POINTS_SCALE]
   }
 
@@ -398,6 +390,8 @@ centre_epv_by_position <- function(pgd, channels = EPV_LEVEL_CENTRE_CHANNELS) {
       if (use_v3_scale) {
         k <- EPV3_POINTS_SCALE[[lbl[[sub("_(oadj|adj)$", "", cc)]]]]
         if (is.finite(k)) k else 1
+      } else if (identical(frame_engine, "v4")) {
+        1
       } else if (is.finite(EPV_POINTS_SCALE)) EPV_POINTS_SCALE else 1
     }
     cells[, resid_expected := (m_round - corr) * vapply(channel, scale_of, numeric(1))]

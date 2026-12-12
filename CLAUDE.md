@@ -18,10 +18,10 @@ What `ls R/` does not give you is which files belong together. Grouped by domain
 |--------|-----------|---------|
 | **Data loading** | `load_data.R`, `load_utils.R`, `load_engines.R`, `local_data.R` | `load_*()` family (load_pbp, load_results, load_torp_ratings, ...) — fetch from GitHub Releases or `get_local_data_dir()` |
 | **Scraping** | `afl_api.R`, `scraper.R`, `injuries_scrape.R` | In-house AFL API (replaced fitzRoy), injury scraping — see [`AFL-API-REFERENCE.md`](AFL-API-REFERENCE.md) for the full endpoint/field dictionary |
-| **EP / WP / xG** | `add_variables.R`, `win_probability.R`, `wp_credit.R`, `xg.R` | `add_epv_vars()`, `add_wp_vars()`, `add_shot_vars()` — feature engineering and credit assignment |
+| **EP / WP / xG** | `add_variables.R`, `wp_credit.R`, `xg.R` | `add_epv_vars()`, `add_wp_vars()`, `add_shot_vars()`: feature engineering and credit assignment |
 | **TORP / EPR / PSR** | `player_ratings.R`, `player_skills.R`, `psr.R`, `player_credit.R` | Core rating composition. `TORP_EPR_WEIGHT = 0.5` blends EPV+PSV; WPA tracked separately |
 | **Per-game ratings** | `player_game_ratings.R`, `player_skills_data.R`, `player_skills_profile.R` | `get_player_game_ratings()` returns EPV+WPA+PSV per game |
-| **Match model** | `match_model.R`, `match_train.R`, `match_data_prep.R`, `team_elo.R`, `match_calibration.R` | 5-GAM + XGBoost sequential match prediction (`run_predictions_pipeline()`), blended at `MATCH_BLEND_WEIGHT = 1.0` (`constants_match.R:57`), so the served margin is the GAM side. Features: player-rating diffs (EPR/PSR/TORP) + `xelo_diff` (the xScore team rating, `match_train.R:657-672`; it replaced the sequential team-Elo `elo_diff` from `team_elo.R` on 2026-07-28, FABLE-MATCH-FEATURES-PLAN.md WS1b). Final margin passes through a post-hoc recalibration sidecar (`match_calibration.R`, mirrors `wp_calibration`) before serving; identity fallback when the sidecar is absent. Rolling week-by-week OOS eval (not a fixed `HOLDOUT_SEASON`) lives in `torpmodels/data-raw/04-match-model/train_match_models.R` / `experiments/rolling_lib.R`. |
+| **Match model** | `match_model.R`, `match_train.R`, `match_data_prep.R`, `team_elo.R`, `match_calibration.R` | 5-GAM + XGBoost sequential match prediction (`run_predictions_pipeline()`), blended at `MATCH_BLEND_WEIGHT = 1.0` (`constants_match.R:57`), so the served margin is the GAM side. Features: player-rating diffs (EPR/PSR/TORP) + `xelo_diff` (the xScore team rating, built by `.add_xelo_diff()` in `match_data_prep.R` and listed in the `base_cols` block of `match_train.R`; it replaced the sequential team-Elo `elo_diff` from `team_elo.R` on 2026-07-28, FABLE-MATCH-FEATURES-PLAN.md WS1b). Final margin passes through a post-hoc recalibration sidecar (`match_calibration.R`, mirrors `wp_calibration`) before serving; identity fallback when the sidecar is absent. Rolling week-by-week OOS eval (not a fixed `HOLDOUT_SEASON`) lives in `torpmodels/data-raw/04-match-model/train_match_models.R` / `experiments/rolling_lib.R`. |
 | **Simulation** | `simulate.R`, `simulate_match.R`, `season_sim.R`, `finals_sim.R`, `ladder.R` | Monte Carlo ladder and finals |
 | **Opponent adj** | `opponent_adjustment.R`, `epv_opponent_adjustment.R` | EPV opponent strength adjustment in daily pipeline |
 | **Validation** | `column_schema.R`, `injuries_validation.R` | Column schema enforcement; injury-return accuracy checks. Release guards live in `save_to_release()` (`load_data.R`) |
@@ -42,9 +42,8 @@ All rating-blend weights and decay parameters (`TORP_EPR_WEIGHT`, `EPR_DECAY_REC
 
 **`EPV_ENGINE` and `RATING_VINTAGE` are two different things and they do NOT move
 together.** `EPV_ENGINE` names the METHOD and is `"v4"`. `RATING_VINTAGE` names the
-PUBLISHED BATCH — check `R/constants_ratings.R` for the current value (`"v17"` as
-of 2026-10-31; it advances often, so treat any value written here as illustrative,
-not authoritative) — it advances every time the numbers change, whether or
+PUBLISHED BATCH: check `R/constants_ratings.R` for the current value (it advances
+often, so no value is written here), it advances every time the numbers change, whether or
 not the method did. Reading the pair as one version cost a wrong explanation once, so
 quote which one you mean. What must stay aligned is `RATING_VINTAGE` against the
 manifest's canonical vintage: `check_vintage_alignment(strict = TRUE)` aborts every
@@ -160,7 +159,9 @@ Common loaders (see `?load_data` for the full list):
 05-validation/  # Cross-release sanity checks
 06-stat-ratings/ # Per-stat Bayesian rating training (PSR)
 07-stat-models/ # wt_av_modelling.R — canonical trainer for the per-stat GAMs (stat-models release tag)
-stat-models/    # Local cache of the trained per-stat .rds files (one per stat) + README — the per-stat GAMs (84 as of 2026-09-27) are released via torpmodels' stat-models tag, not committed here
+08-trade-value/ # Draft-pick and trade valuation and grading scripts (numbered 01_ onward, shared constants in trade_constants.R)
+09-stat-preds/  # Next-game player stat model (feature table, GAM/XGB fits, blend, backtest; numbered 01_ to 12_)
+stat-models/    # Local cache of the trained per-stat .rds files (one per stat) + README, the per-stat GAMs are released via torpmodels' stat-models tag, not committed here
 ```
 
 `rebuild_everything.R` re-runs the full data-raw pipeline end-to-end.
