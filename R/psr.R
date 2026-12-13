@@ -1341,6 +1341,8 @@ explain_player_plays <- function(player,
 #' @param season_val Season year. Default is current season.
 #' @param round_val Round number. Default is next round.
 #' @param top_n Number of most recent games to show. Default 15.
+#' @param grace_days Off-season inactivity grace period in days (default
+#'   \code{EPR_GRACE_DAYS} = 150), matching \code{\link{calculate_epr_stats}}.
 #'
 #' @return Invisibly returns a list with \code{game_trace} (per-game data.table)
 #'   and \code{shrinkage} (named list of component calculations).
@@ -1349,7 +1351,8 @@ explain_player_plays <- function(player,
 explain_epr <- function(player,
                          season_val = get_afl_season(type = "current"),
                          round_val = get_afl_week(type = "next"),
-                         top_n = 15) {
+                         top_n = 15,
+                         grace_days = EPR_GRACE_DAYS) {
 
   # Resolve player
   if (grepl("^CD_I", player)) {
@@ -1380,12 +1383,19 @@ explain_epr <- function(player,
   dt[, days_diff := as.numeric(as.Date(date_val) - as.Date(utc_start_time))]
   dt <- dt[days_diff >= 0]
 
-  # Decay weights (same constants as calculate_epr_stats)
+  # Decay weights (same constants and off-season grace period as calculate_epr_stats)
+  if (is.numeric(grace_days) && length(grace_days) == 1L &&
+      is.finite(grace_days) && grace_days > 0) {
+    last_days <- min(dt$days_diff, na.rm = TRUE)
+    dt[, days_eff := pmax(0, days_diff - pmin(last_days, grace_days))]
+  } else {
+    dt[, days_eff := days_diff]
+  }
   dt[, `:=`(
-    wt_recv   = exp(-days_diff / EPR_DECAY_RECV),
-    wt_disp   = exp(-days_diff / EPR_DECAY_DISP),
-    wt_spoil  = exp(-days_diff / EPR_DECAY_SPOIL),
-    wt_hitout = exp(-days_diff / EPR_DECAY_HITOUT),
+    wt_recv   = exp(-days_eff / EPR_DECAY_RECV),
+    wt_disp   = exp(-days_eff / EPR_DECAY_DISP),
+    wt_spoil  = exp(-days_eff / EPR_DECAY_SPOIL),
+    wt_hitout = exp(-days_eff / EPR_DECAY_HITOUT),
     # Mirror production's tog_safe (player_ratings.R:303) exactly, including
     # the NA -> 100 imputation. Without it a single game with a missing
     # time_on_ground_percentage gives tog = NA, which propagates through
