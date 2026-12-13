@@ -72,6 +72,10 @@
 #' @param prior_rate_disp Prior rate for disposal shrinkage target. Default is \code{EPR_PRIOR_RATE_DISP}.
 #' @param prior_rate_spoil Prior rate for spoil shrinkage target. Default is \code{EPR_PRIOR_RATE_SPOIL}.
 #' @param prior_rate_hitout Prior rate for hitout shrinkage target. Default is \code{EPR_PRIOR_RATE_HITOUT}.
+#' @param grace_days Off-season inactivity grace period in days applied to each
+#'   player's gap since their most recent match before inactivity decay begins.
+#'   Default is \code{EPR_GRACE_DAYS} (150). Set to \code{0} for legacy ungraced
+#'   decay.
 #' @param skills Controls TOG-weighted average adjustment. When active, EPR
 #'   components are re-centered to "above TOG-weighted average" by subtracting
 #'   the weighted mean of each component (weighted by pred_tog =
@@ -111,7 +115,8 @@ calculate_epr <- function(season_val = get_afl_season(type = "current"),
                          prior_rate_recv = EPR_PRIOR_RATE_RECV,
                          prior_rate_disp = EPR_PRIOR_RATE_DISP,
                          prior_rate_spoil = EPR_PRIOR_RATE_SPOIL,
-                         prior_rate_hitout = EPR_PRIOR_RATE_HITOUT) {
+                         prior_rate_hitout = EPR_PRIOR_RATE_HITOUT,
+                         grace_days = EPR_GRACE_DAYS) {
 
 
   # Resolve skills: TRUE → auto-load, FALSE/NULL → skip, data.frame → validate
@@ -162,7 +167,7 @@ calculate_epr <- function(season_val = get_afl_season(type = "current"),
     cli::cli_warn("Fixtures for this date not available yet")
     return(data.frame())
   } else {
-    plyr_gm_df_rnd <- calculate_epr_stats(player_game_data, match_ref, date_val, decay_recv = decay_recv, decay_disp = decay_disp, decay_spoil = decay_spoil, decay_hitout = decay_hitout, loading = loading, prior_games_recv = prior_games_recv, prior_games_disp = prior_games_disp, prior_games_spoil = prior_games_spoil, prior_games_hitout = prior_games_hitout, prior_rate_recv = prior_rate_recv, prior_rate_disp = prior_rate_disp, prior_rate_spoil = prior_rate_spoil, prior_rate_hitout = prior_rate_hitout)
+    plyr_gm_df_rnd <- calculate_epr_stats(player_game_data, match_ref, date_val, decay_recv = decay_recv, decay_disp = decay_disp, decay_spoil = decay_spoil, decay_hitout = decay_hitout, loading = loading, prior_games_recv = prior_games_recv, prior_games_disp = prior_games_disp, prior_games_spoil = prior_games_spoil, prior_games_hitout = prior_games_hitout, prior_rate_recv = prior_rate_recv, prior_rate_disp = prior_rate_disp, prior_rate_spoil = prior_rate_spoil, prior_rate_hitout = prior_rate_hitout, grace_days = grace_days)
 
     # Ensure decomposed TOG columns exist (needed by .prepare_final_dataframe)
     plyr_gm_df_rnd[, pred_tog := NA_real_]
@@ -249,12 +254,14 @@ calculate_epr <- function(season_val = get_afl_season(type = "current"),
 #' @param prior_rate_disp Prior rate for disposal shrinkage target. Default is \code{EPR_PRIOR_RATE_DISP}.
 #' @param prior_rate_spoil Prior rate for spoil shrinkage target. Default is \code{EPR_PRIOR_RATE_SPOIL}.
 #' @param prior_rate_hitout Prior rate for hitout shrinkage target. Default is \code{EPR_PRIOR_RATE_HITOUT}.
+#' @param grace_days Off-season inactivity grace period in days applied to each
+#'   player's gap since their most recent match. Default is \code{EPR_GRACE_DAYS} (150).
 #' @param ... Additional arguments (currently unused, reserved for future parameters).
 #'
 #' @return A data frame with calculated EPR statistics per player
 #'
 #' @importFrom data.table as.data.table uniqueN setDT
-calculate_epr_stats <- function(player_game_data = NULL, match_ref, date_val, decay_recv = EPR_DECAY_RECV, decay_disp = EPR_DECAY_DISP, decay_spoil = EPR_DECAY_SPOIL, decay_hitout = EPR_DECAY_HITOUT, loading = EPR_LOADING_DEFAULT, prior_games_recv = EPR_PRIOR_GAMES_RECV, prior_games_disp = EPR_PRIOR_GAMES_DISP, prior_games_spoil = EPR_PRIOR_GAMES_SPOIL, prior_games_hitout = EPR_PRIOR_GAMES_HITOUT, prior_rate_recv = EPR_PRIOR_RATE_RECV, prior_rate_disp = EPR_PRIOR_RATE_DISP, prior_rate_spoil = EPR_PRIOR_RATE_SPOIL, prior_rate_hitout = EPR_PRIOR_RATE_HITOUT, ...) {
+calculate_epr_stats <- function(player_game_data = NULL, match_ref, date_val, decay_recv = EPR_DECAY_RECV, decay_disp = EPR_DECAY_DISP, decay_spoil = EPR_DECAY_SPOIL, decay_hitout = EPR_DECAY_HITOUT, loading = EPR_LOADING_DEFAULT, prior_games_recv = EPR_PRIOR_GAMES_RECV, prior_games_disp = EPR_PRIOR_GAMES_DISP, prior_games_spoil = EPR_PRIOR_GAMES_SPOIL, prior_games_hitout = EPR_PRIOR_GAMES_HITOUT, prior_rate_recv = EPR_PRIOR_RATE_RECV, prior_rate_disp = EPR_PRIOR_RATE_DISP, prior_rate_spoil = EPR_PRIOR_RATE_SPOIL, prior_rate_hitout = EPR_PRIOR_RATE_HITOUT, grace_days = EPR_GRACE_DAYS, ...) {
   if (is.null(player_game_data)) {
     player_game_data <- load_player_game_data(TRUE)
   }
@@ -291,11 +298,24 @@ calculate_epr_stats <- function(player_game_data = NULL, match_ref, date_val, de
     cli::cli_warn("Filtering {n_future} row{?s} with future dates (days_diff < 0)")
     dt <- dt[days_diff >= 0]
   }
+  # Apply off-season grace period to each player's inactivity gap since their
+  # most recent game: days_eff = (t_last - t_j) + max(0, (date_val - t_last) - grace_days)
+  # = days_diff - min(last_days_diff, grace_days). This preserves within-career
+  # recency decay while protecting healthy Round 1 returners (<= grace_days) and
+  # decaying true injury layoffs (>= 240d) smoothly toward the prior.
+  if (is.numeric(grace_days) && length(grace_days) == 1L &&
+      is.finite(grace_days) && grace_days > 0) {
+    dt[, .last_days := min(days_diff, na.rm = TRUE), by = player_id]
+    dt[, days_eff := pmax(0, days_diff - pmin(.last_days, grace_days))]
+    dt[, .last_days := NULL]
+  } else {
+    dt[, days_eff := days_diff]
+  }
   dt[, `:=`(
-    wt_recv   = exp(-days_diff / decay_recv),
-    wt_disp   = exp(-days_diff / decay_disp),
-    wt_spoil  = exp(-days_diff / decay_spoil),
-    wt_hitout = exp(-days_diff / decay_hitout)
+    wt_recv   = exp(-days_eff / decay_recv),
+    wt_disp   = exp(-days_eff / decay_disp),
+    wt_spoil  = exp(-days_eff / decay_spoil),
+    wt_hitout = exp(-days_eff / decay_hitout)
   )]
 
   # Handle player_name: use existing if present, otherwise construct from given + surname
@@ -380,7 +400,8 @@ calculate_epr_stats_batch <- function(player_game_data = NULL,
                                          prior_rate_recv = EPR_PRIOR_RATE_RECV,
                                          prior_rate_disp = EPR_PRIOR_RATE_DISP,
                                          prior_rate_spoil = EPR_PRIOR_RATE_SPOIL,
-                                         prior_rate_hitout = EPR_PRIOR_RATE_HITOUT) {
+                                         prior_rate_hitout = EPR_PRIOR_RATE_HITOUT,
+                                         grace_days = EPR_GRACE_DAYS) {
   if (is.null(player_game_data)) {
     player_game_data <- load_player_game_data(TRUE)
   }
@@ -415,11 +436,20 @@ calculate_epr_stats_batch <- function(player_game_data = NULL,
   cross[, days_diff := as.numeric(as.Date(date_val) - as.Date(utc_start_time))]
   cross <- cross[days_diff >= 0]
 
+  if (is.numeric(grace_days) && length(grace_days) == 1L &&
+      is.finite(grace_days) && grace_days > 0) {
+    cross[, .last_days := min(days_diff, na.rm = TRUE), by = .(round_val, player_id)]
+    cross[, days_eff := pmax(0, days_diff - pmin(.last_days, grace_days))]
+    cross[, .last_days := NULL]
+  } else {
+    cross[, days_eff := days_diff]
+  }
+
   cross[, `:=`(
-    wt_recv   = exp(-days_diff / decay_recv),
-    wt_disp   = exp(-days_diff / decay_disp),
-    wt_spoil  = exp(-days_diff / decay_spoil),
-    wt_hitout = exp(-days_diff / decay_hitout)
+    wt_recv   = exp(-days_eff / decay_recv),
+    wt_disp   = exp(-days_eff / decay_disp),
+    wt_spoil  = exp(-days_eff / decay_spoil),
+    wt_hitout = exp(-days_eff / decay_hitout)
   )]
 
   if (!"player_name" %in% names(cross)) {
@@ -774,6 +804,156 @@ centre_epr_by_position <- function(epr_df,
   if (is.data.frame(epr_df) && !data.table::is.data.table(epr_df)) as.data.frame(dt) else dt[]
 }
 
+#' AFL longitudinal concave age curve
+#'
+#' Evaluates the C1-smooth piecewise-quadratic concave age curve fitted strictly
+#' leak-free within-player on 2021-2023 AFL data (\code{torp_value_p80}) and
+#' validated OOS on 2024-2026:
+#' \deqn{\mu_{\text{age}}(a) = -c_{\text{young}} \max(0, a_{\text{peak}} - a)^2
+#'   - c_{\text{old}} \max(0, a - a_{\text{peak}})^2}
+#'
+#' Only differences \code{mu_age(a_now) - mu_age(a_last)} enter rating updates
+#' (see \code{\link{torp_age_delta}}). Never subtract \code{mu_age(a)} inside
+#' Bayesian shrinkage, which double-penalizes 35+ veterans by +1.44..+1.58 pts.
+#'
+#' @param age Numeric vector of player ages in years.
+#' @param a_peak Peak age in years (default \code{TORP_AGE_PEAK} = 25.1).
+#' @param c_young Pre-peak quadratic curvature (default \code{TORP_AGE_C_YOUNG}).
+#' @param c_old Post-peak quadratic curvature (default \code{TORP_AGE_C_OLD}).
+#' @return Numeric vector of curve values (\code{NA_real_} for non-finite age).
+#' @keywords internal
+torp_age_curve <- function(age,
+                           a_peak = TORP_AGE_PEAK,
+                           c_young = TORP_AGE_C_YOUNG,
+                           c_old = TORP_AGE_C_OLD) {
+  a <- as.numeric(age)
+  out <- -c_young * pmax(0, a_peak - a)^2 - c_old * pmax(0, a - a_peak)^2
+  out[!is.finite(a)] <- NA_real_
+  out
+}
+
+
+#' Additive AFL longitudinal age-curve delta
+#'
+#' Computes \code{torp_age_curve(age_now) - torp_age_curve(age_last)}, returning
+#' \code{0} gracefully whenever either age is missing or non-finite.
+#'
+#' Strictly additive: always add this delta on top of Bayesian-shrunk ratings
+#' rather than detrending observations inside Bayesian shrinkage.
+#'
+#' @param age_now Numeric vector of target/as-of ages in years.
+#' @param age_last Numeric vector of ages at the player's last match in years.
+#' @inheritParams torp_age_curve
+#' @return Numeric vector of additive age deltas (0 where age is missing).
+#' @keywords internal
+torp_age_delta <- function(age_now,
+                           age_last,
+                           a_peak = TORP_AGE_PEAK,
+                           c_young = TORP_AGE_C_YOUNG,
+                           c_old = TORP_AGE_C_OLD) {
+  an <- as.numeric(age_now)
+  al <- as.numeric(age_last)
+  delta <- torp_age_curve(an, a_peak = a_peak, c_young = c_young, c_old = c_old) -
+    torp_age_curve(al, a_peak = a_peak, c_young = c_young, c_old = c_old)
+  delta[!is.finite(delta)] <- 0
+  delta
+}
+
+
+#' Apply additive AFL longitudinal age-curve delta to ratings
+#'
+#' Adds \code{torp_age_delta(age_now, age_last)} to \code{rating_col} (default
+#' \code{"torp"}), without mutating the input and without Bayesian double-penalty
+#' on 35+ veterans. Players with missing age or missing elapsed-gap information
+#' gracefully receive a \code{0} delta.
+#'
+#' @param ratings Data frame or data.table containing \code{player_id} and
+#'   \code{rating_col} (plus \code{age} or \code{date_of_birth}, and optionally
+#'   \code{days_since_last} or \code{age_last} or \code{last_match_date}).
+#' @param last_dates Optional named \code{Date} vector keyed by \code{player_id}
+#'   or data.frame with \code{player_id} and \code{last_match_date}.
+#' @param ref_date Optional reference \code{Date} (used with \code{last_dates}
+#'   or \code{date_of_birth} when \code{age}/\code{days_since_last} are not
+#'   already present).
+#' @inheritParams torp_age_curve
+#' @param rating_col Rating column to adjust additively (default \code{"torp"}).
+#' @param add_delta_col Logical; if \code{TRUE}, attach an \code{age_delta}
+#'   column (default \code{FALSE}).
+#' @return Copy of \code{ratings} (preserving data.frame vs data.table class)
+#'   with additive age delta applied.
+#' @keywords internal
+apply_torp_age_delta <- function(ratings,
+                                 last_dates = NULL,
+                                 ref_date = NULL,
+                                 a_peak = TORP_AGE_PEAK,
+                                 c_young = TORP_AGE_C_YOUNG,
+                                 c_old = TORP_AGE_C_OLD,
+                                 rating_col = "torp",
+                                 add_delta_col = FALSE) {
+  was_dt <- data.table::is.data.table(ratings)
+  dt <- data.table::copy(data.table::as.data.table(ratings))
+  if (!nrow(dt)) return(if (was_dt) dt else as.data.frame(dt))
+  if (!rating_col %in% names(dt)) {
+    cli::cli_abort("{.arg ratings} is missing {.field {rating_col}}.")
+  }
+
+  n <- nrow(dt)
+  ref_d <- if (!is.null(ref_date)) {
+    rep(as.Date(ref_date), length.out = n)
+  } else if ("ref_date" %in% names(dt)) {
+    as.Date(dt$ref_date)
+  } else {
+    rep(as.Date(NA), n)
+  }
+
+  # Resolve age_now
+  age_now <- if ("age" %in% names(dt)) {
+    as.numeric(dt$age)
+  } else if ("date_of_birth" %in% names(dt)) {
+    as.numeric(ref_d - as.Date(dt$date_of_birth)) / 365.25
+  } else {
+    rep(NA_real_, n)
+  }
+
+  # Resolve age_last
+  age_last <- rep(NA_real_, n)
+  if ("age_last" %in% names(dt)) {
+    age_last <- as.numeric(dt$age_last)
+  } else if ("days_since_last" %in% names(dt)) {
+    gap <- pmax(0, as.numeric(dt$days_since_last))
+    age_last <- age_now - gap / 365.25
+  } else {
+    last_d <- rep(as.Date(NA), n)
+    if (!is.null(last_dates)) {
+      if (is.data.frame(last_dates)) {
+        ld <- data.table::as.data.table(last_dates)
+        lcol <- intersect(c("last_match_date", "last_date"), names(ld))[1L]
+        if (!"player_id" %in% names(ld) || is.na(lcol)) {
+          cli::cli_abort("{.arg last_dates} must contain {.field player_id} and {.field last_match_date}.")
+        }
+        lmap <- stats::setNames(as.Date(ld[[lcol]]), as.character(ld$player_id))
+      } else {
+        lmap <- as.Date(last_dates)
+        names(lmap) <- names(last_dates)
+      }
+      last_d <- unname(lmap[match(as.character(dt$player_id), names(lmap))])
+    } else if ("last_match_date" %in% names(dt)) {
+      last_d <- as.Date(dt$last_match_date)
+    }
+    gap <- pmax(0, as.numeric(ref_d - last_d))
+    age_last <- age_now - gap / 365.25
+  }
+
+  delta <- torp_age_delta(age_now, age_last,
+                          a_peak = a_peak, c_young = c_young, c_old = c_old)
+  data.table::set(dt, j = rating_col, value = round(as.numeric(dt[[rating_col]]) + delta, 2))
+  if (isTRUE(add_delta_col)) {
+    dt[, age_delta := round(delta, 4)]
+  }
+  if (was_dt) dt[] else as.data.frame(dt)
+}
+
+
 #' Calculate TORP (Total Over Replacement Predictive-value)
 #'
 #' Blends EPR (Expected Possession Rating) with PSR (Player Skill Rating)
@@ -782,6 +962,16 @@ centre_epr_by_position <- function(epr_df,
 #' @param epr_df Data frame with EPR ratings (must contain \code{player_id}, \code{epr}).
 #' @param psr_df Data frame with PSR ratings (must contain \code{player_id}, \code{psr}).
 #' @param epr_weight Weight for EPR in the blend. Default is \code{TORP_EPR_WEIGHT} (0.5).
+#' @param apply_age Logical. If \code{TRUE}, applies the OOS-validated additive
+#'   AFL longitudinal concave age delta (\code{\link{torp_age_delta}},
+#'   \code{peak = 25.1}) on top of the blended \code{torp} rating when age and
+#'   inactivity gap (\code{days_since_last}, \code{age_last}, or
+#'   \code{last_dates} + \code{ref_date}) are available. Default \code{FALSE}
+#'   for backwards compatibility.
+#' @param last_dates Optional last-match-date lookup forwarded to
+#'   \code{\link{apply_torp_age_delta}} when \code{apply_age = TRUE}.
+#' @param ref_date Optional reference \code{Date} forwarded to
+#'   \code{\link{apply_torp_age_delta}} when \code{apply_age = TRUE}.
 #'
 #' @details When both \code{epr_df} and \code{psr_df} carry \code{season} and
 #'   \code{round} columns, PSR/OSR/DSR are joined per
@@ -798,7 +988,8 @@ centre_epr_by_position <- function(epr_df,
 
 #' @return A data frame with all EPR columns plus \code{psr} and \code{torp} (blended).
 #' @export
-calculate_torp <- function(epr_df, psr_df, epr_weight = TORP_EPR_WEIGHT) {
+calculate_torp <- function(epr_df, psr_df, epr_weight = TORP_EPR_WEIGHT,
+                           apply_age = FALSE, last_dates = NULL, ref_date = NULL) {
   # Coerce to plain data.frame: data.table `[` has non-standard column-subset
   # semantics that silently mangle the stale-column strip / joins below.
   if (data.table::is.data.table(epr_df)) epr_df <- as.data.frame(epr_df)
@@ -879,6 +1070,10 @@ calculate_torp <- function(epr_df, psr_df, epr_weight = TORP_EPR_WEIGHT) {
   if ("osr" %in% names(result)) result$osr[is.na(result$osr)] <- PSR_PRIOR_RATE / 2
   if ("dsr" %in% names(result)) result$dsr[is.na(result$dsr)] <- PSR_PRIOR_RATE / 2
   result$torp <- round(epr_weight * result$epr + (1 - epr_weight) * result$psr, 2)
+  if (isTRUE(apply_age)) {
+    result <- apply_torp_age_delta(result, last_dates = last_dates, ref_date = ref_date,
+                                   rating_col = "torp")
+  }
   dplyr::arrange(result, -.data$torp)
 }
 

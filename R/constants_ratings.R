@@ -32,6 +32,41 @@ EPR_DECAY_HITOUT <- 545
 #' @keywords internal
 EPR_DECAY_DEFAULT_DAYS <- EPR_DECAY_RECV
 
+#' Off-season inactivity grace period (days) for EPR decay weighting
+#'
+#' Healthy AFL Round 1 off-season returners (140-210d gap, n = 1,031 in the
+#' 2021-2026 leak-free OOS bake-off) lose zero skill; ungraced exponential
+#' inactivity decay actively hurt Off-Season Next-10 RMSE (+0.0039), whereas a
+#' ~150-day (148.9d) off-season grace period won >=180d and true >=240d layoffs
+#' (-0.0185 N10 RMSE, R2 0.1643 -> 0.1777). Applied to each player's inactivity
+#' gap since their most recent match (`days_eff = (t_last - t_j) +
+#' pmax(0, (date_val - t_last) - grace_days)`), preserving within-career recency
+#' weighting while eliminating phantom off-season shrinkage and decaying true
+#' injury layoffs (>= 240d) cleanly toward the prior.
+#' @keywords internal
+EPR_GRACE_DAYS <- 150
+
+#' Peak age (years) for the AFL longitudinal concave age curve
+#'
+#' Fitted strictly leak-free within-player on 2021-2023 (`torp_value_p80`) and
+#' validated one-shot OOS on 2024-2026:
+#' `mu_age(a) = -c_young * max(0, a_peak - a)^2 - c_old * max(0, a - a_peak)^2`.
+#' Applied strictly as an ADDITIVE delta `mu_age(a_now) - mu_age(a_last)` —
+#' never age-detrended EMA under Bayesian shrinkage (which double-penalizes
+#' 35+ veterans by +1.44..+1.58 pts).
+#' @keywords internal
+TORP_AGE_PEAK <- 25.1
+
+#' Pre-peak quadratic curvature for the AFL longitudinal concave age curve
+#' (OOS bake-off: 0.070005, stored at 4 d.p. for JSON manifest round-trip parity)
+#' @keywords internal
+TORP_AGE_C_YOUNG <- 0.0700
+
+#' Post-peak quadratic curvature for the AFL longitudinal concave age curve
+#' (OOS bake-off: 0.044464, stored at 4 d.p. for JSON manifest round-trip parity)
+#' @keywords internal
+TORP_AGE_C_OLD <- 0.0445
+
 #' Loading factor for TORP calculations
 #' @keywords internal
 EPR_LOADING_DEFAULT <- 1.0000

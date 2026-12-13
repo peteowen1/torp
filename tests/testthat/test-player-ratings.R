@@ -271,12 +271,23 @@ test_that("wt_gms sums per-match weights correctly for same-day games", {
 
   expect_equal(nrow(result), 1)
   expect_equal(result$gms, 2)
-  # wt_gms is now TOG-weighted: sum(wt * tog) where tog = pmax(tog_pct/100, 0.1)
-  single_weight <- exp(-as.numeric(as.Date("2024-04-08") - as.Date("2024-04-01")) / torp:::EPR_DECAY_RECV)
+  # With default 150d off-season grace period, 7d since last game -> days_eff = 0 -> weight = 1
   tog1 <- 88 / 100  # first game TOG
   tog2 <- 76 / 100  # second game TOG
+  expect_equal(result$wt_gms, 1.0 * tog1 + 1.0 * tog2, tolerance = 1e-10)
+
+  # With grace_days = 0 (legacy ungraced), exact exp(-7 / EPR_DECAY_RECV) weight applies
+  result_ungraced <- torp:::calculate_epr_stats(
+    player_game_data = test_data,
+    match_ref = "CD_M2024014103",
+    date_val = as.Date("2024-04-08"),
+    loading = 1.5,
+    prior_games_recv = 4, prior_games_disp = 6,
+    grace_days = 0
+  )
+  single_weight <- exp(-as.numeric(as.Date("2024-04-08") - as.Date("2024-04-01")) / torp:::EPR_DECAY_RECV)
   expected_wt_gms <- single_weight * tog1 + single_weight * tog2
-  expect_equal(result$wt_gms, expected_wt_gms, tolerance = 1e-10)
+  expect_equal(result_ungraced$wt_gms, expected_wt_gms, tolerance = 1e-10)
 })
 
 # -----------------------------------------------------------------------------
@@ -994,4 +1005,134 @@ test_that("calculate_torp does not back-fill historical rows with a later PSR", 
   expect_equal(a1$osr, torp:::PSR_PRIOR_RATE / 2)
   expect_equal(a3$psr, 30)
   expect_equal(a5$psr, 40)
+})
+
+
+# -----------------------------------------------------------------------------
+# Off-season 150-day grace period & AFL concave age curve (OOS bake-off)
+# -----------------------------------------------------------------------------
+
+test_that("EPR 150-day off-season grace protects Round 1 returners and decays >=240d layoffs cleanly", {
+  # Build 20 strong games across a season ending 2025-09-25
+  dates_season <- seq(as.Date("2025-03-20"), by = "9 days", length.out = 20)
+  make_player <- function(pid, end_shift = 0) {
+    dts <- dates_season - end_shift
+    data.table::data.table(
+      player_id = pid,
+      player_name = pid,
+      match_id = sprintf("CD_M2025014%03d", seq_along(dts)),
+      utc_start_time = dts,
+      epv_recv_adj = 2.0, epv_disp_adj = 2.0,
+      epv_spoil_adj = 0.5, epv_hitout_adj = 0,
+      time_on_ground_percentage = 85,
+      position_group = "MIDFIELDER"
+    )
+  }
+
+  # Evaluate at 2026 Round 1 (date_val = 2026-02-07 -> 150d after last game of healthy player):
+  # - healthy_150d: last game 150d ago (within 150d grace -> zero off-season penalty)
+  # - offseason_170d: last game 170d ago (only 20d past grace -> minimal penalty)
+  # - injured_300d: last game 300d ago (150d past grace -> clean Bayesian shrinkage)
+  # - injured_400d: last game 400d ago (250d past grace -> stronger shrinkage)
+  ref_last <- max(dates_season)
+  date_r1 <- ref_last + 150L
+  pgd <- data.table::rbindlist(list(
+    make_player("healthy_150d", 0L),
+    make_player("offseason_170d", 20L),
+    make_player("injured_300d", 150L),
+    make_player("injured_400d", 250L)
+  ))
+
+  # Baseline immediately after final game (dt_inactivity = 0)
+  at_end <- torp:::calculate_epr_stats(pgd[player_id == "healthy_150d"],
+                                       match_ref = "CD_M202601401",
+                                       date_val = ref_last,
+                                       grace_days = EPR_GRACE_DAYS)
+  # Round 1 with 150d grace
+  r1_graced <- torp:::calculate_epr_stats(pgd, match_ref = "CD_M202601401",
+                                          date_val = date_r1,
+                                          grace_days = EPR_GRACE_DAYS)
+  # Round 1 ungraced (grace_days = 0)
+  r1_ungraced <- torp:::calculate_epr_stats(pgd, match_ref = "CD_M202601401",
+                                            date_val = date_r1,
+                                            grace_days = 0)
+
+  # 1. Healthy 150d off-season returner loses ZERO effective weight and ZERO EPR
+  expect_equal(r1_graced[player_id == "healthy_150d", wt_gms], at_end$wt_gms, tolerance = 1e-10)
+  expect_equal(r1_graced[player_id == "healthy_150d", epr], at_end$epr, tolerance = 1e-10)
+  # Whereas ungraced penalized the healthy off-season returner substantially
+  expect_gt(r1_graced[player_id == "healthy_150d", epr],
+            r1_ungraced[player_id == "healthy_150d", epr])
+
+  # 2. Monotone decay for true injury layoffs (>= 240d, >= 365d)
+  expect_gt(r1_graced[player_id == "healthy_150d", epr],
+            r1_graced[player_id == "offseason_170d", epr])
+  expect_gt(r1_graced[player_id == "offseason_170d", epr],
+            r1_graced[player_id == "injured_300d", epr])
+  expect_gt(r1_graced[player_id == "injured_300d", epr],
+            r1_graced[player_id == "injured_400d", epr])
+
+  # 3. Exact parity between calculate_epr_stats() and calculate_epr_stats_batch()
+  ri <- data.table::data.table(round_val = 1L, match_ref = "CD_M202601401", date_val = date_r1)
+  r1_batch <- torp:::calculate_epr_stats_batch(pgd, ri, grace_days = EPR_GRACE_DAYS)
+  data.table::setkey(r1_graced, player_id)
+  data.table::setkey(r1_batch, player_id)
+  expect_equal(r1_batch$wt_gms, r1_graced$wt_gms, tolerance = 1e-10)
+  expect_equal(r1_batch$epr, r1_graced$epr, tolerance = 1e-10)
+})
+
+
+test_that("torp_age_curve, torp_age_delta, and apply_torp_age_delta match OOS calibration without veteran double-penalty", {
+  # Peak at 25.1 achieves curve maximum (0)
+  expect_equal(torp:::torp_age_curve(25.1), 0, tolerance = 1e-12)
+  # Match afl_results.json primary_torp_value_p80 deltas (within 0.01 pts)
+  expect_equal(torp:::torp_age_delta(25.1, 20.0), 1.8208, tolerance = 0.01)
+  expect_equal(torp:::torp_age_delta(32.0, 25.1), -2.1169, tolerance = 0.01)
+  expect_equal(torp:::torp_age_delta(35.0, 25.1), -4.3579, tolerance = 0.01)
+  expect_equal(torp:::torp_age_delta(38.0, 25.1), -7.3992, tolerance = 0.01)
+
+  # Graceful 0 fallback for missing/non-finite age
+  expect_identical(torp:::torp_age_delta(c(NA, 30, NaN), c(29, NA, 28)), c(0, 0, 0))
+
+  # Anti-double-penalty check on real AFL archetypes:
+  # - Young returner (22.3yo after 280d layoff) gets POSITIVE age delta
+  # - 35yo & 37yo veterans over 180d off-season get gentle additive delta (~-0.45..-0.52 pts),
+  #   NEVER the -1.5+ pt double-penalty of age-detrended EMA
+  df <- data.frame(
+    player_id = c("thilthorpe", "dangerfield", "zorko", "no_age"),
+    age = c(22.3, 35.5, 37.0, NA_real_),
+    days_since_last = c(280, 180, 180, 180),
+    torp = c(3.0, 5.0, 4.5, 2.0),
+    stringsAsFactors = FALSE
+  )
+  adj <- torp:::apply_torp_age_delta(df, add_delta_col = TRUE)
+  expect_gt(adj$age_delta[adj$player_id == "thilthorpe"], 0)
+  expect_lt(adj$age_delta[adj$player_id == "dangerfield"], 0)
+  expect_gt(adj$age_delta[adj$player_id == "dangerfield"], -0.75)
+  expect_lt(adj$age_delta[adj$player_id == "zorko"], 0)
+  expect_gt(adj$age_delta[adj$player_id == "zorko"], -0.75)
+  expect_equal(adj$age_delta[adj$player_id == "no_age"], 0, tolerance = 1e-12)
+  expect_equal(adj$torp[adj$player_id == "no_age"], 2.0, tolerance = 1e-12)
+
+  # calculate_torp(apply_age = TRUE) applies additive delta cleanly
+  epr_df <- data.frame(
+    player_id = c("thilthorpe", "dangerfield"),
+    player_name = c("Thilthorpe", "Dangerfield"),
+    epr = c(3.0, 5.0),
+    age = c(22.3, 35.5),
+    days_since_last = c(280, 180),
+    stringsAsFactors = FALSE
+  )
+  psr_df <- data.frame(
+    player_id = c("thilthorpe", "dangerfield"),
+    season = c(2025L, 2025L), round = c(24L, 24L),
+    psr = c(3.0, 5.0),
+    stringsAsFactors = FALSE
+  )
+  t_no_age <- calculate_torp(epr_df, psr_df, apply_age = FALSE)
+  t_age    <- calculate_torp(epr_df, psr_df, apply_age = TRUE)
+  expect_gt(t_age$torp[t_age$player_id == "thilthorpe"],
+            t_no_age$torp[t_no_age$player_id == "thilthorpe"])
+  expect_lt(t_age$torp[t_age$player_id == "dangerfield"],
+            t_no_age$torp[t_no_age$player_id == "dangerfield"])
 })

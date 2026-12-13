@@ -70,7 +70,7 @@ utils::globalVariables(c(
   "epv_adj", "epv_recv_adj", "recv_sum",
   "epv_disp_adj", "disp_sum", "epv_spoil_adj", "spoil_sum",
   "epv_hitout_adj", "hitout_sum", "weight_gm", "wt_gms", "wt_tog", "tog_sum", "utc_start_time",
-  "days_diff", "wt_recv", "wt_disp", "wt_spoil", "wt_hitout",
+  "days_diff", "days_eff", ".last_days", "age_delta", "wt_recv", "wt_disp", "wt_spoil", "wt_hitout",
   "wt_gms_recv", "wt_gms_disp", "wt_gms_spoil", "wt_gms_hitout",
   "pred_tog", "pred_selection", "pred_cond_tog",
   ".tog_safe", "tog_safe", "tog_wt", "lineup_tog",
