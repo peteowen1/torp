@@ -486,9 +486,31 @@ if (nrow(torp_new) > 0) {
     verify_epr_position_centring(torp_df_total)
   }
 
+  # Attach per-(player_id, season, round) days_since_last for additive
+  # longitudinal concave age delta (torp#359: peak 25.1, zero veteran double-penalty).
+  .fix_ref_dt <- data.table::as.data.table(shared_fixtures)[
+    !is.na(round_number),
+    .(ref_date = as.Date(min(utc_start_time))),
+    by = .(season = as.numeric(season), round = as.integer(round_number))
+  ]
+  .pgd_dates <- unique(all_pgd[!is.na(utc_start_time),
+                               .(player_id = as.character(player_id),
+                                 match_date = as.Date(utc_start_time))])
+  data.table::setkey(.pgd_dates, player_id, match_date)
+  .pgd_dates[, last_match_date := match_date]
+  .t_dt <- data.table::as.data.table(torp_df_total)
+  .t_dt[, `:=`(.pid = as.character(player_id), .s = as.numeric(season), .r = as.integer(round))]
+  .t_dt[.fix_ref_dt, ref_date := i.ref_date, on = c(.s = "season", .r = "round")]
+  .t_dt[, .lookup_date := ref_date - 1L]
+  .t_dt <- .pgd_dates[.t_dt, on = .(player_id = .pid, match_date = .lookup_date), roll = TRUE]
+  .t_dt[, days_since_last := pmax(0, as.numeric(ref_date - last_match_date))]
+  .t_dt[, c("match_date", "last_match_date", ".s", ".r") := NULL]
+
   # PSR presence is guaranteed by the abort above.
-  torp_df_total <- calculate_torp(torp_df_total, psr_df)
-  cli::cli_alert_success("Blended PSR into ratings ({sum(!is.na(torp_df_total$torp))} rows with torp)")
+  torp_df_total <- calculate_torp(as.data.frame(.t_dt), psr_df, apply_age = TRUE)
+  torp_df_total <- dplyr::select(torp_df_total, -dplyr::any_of(c("ref_date", "days_since_last")))
+  rm(.fix_ref_dt, .pgd_dates, .t_dt)
+  cli::cli_alert_success("Blended PSR + concave age delta into ratings ({sum(!is.na(torp_df_total$torp))} rows with torp)")
 
   # Manifest-backed second opinion on top of the vb_guard_accumulate() above.
   # That one compares against `existing` as loaded in this process; if the load
