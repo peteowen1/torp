@@ -65,3 +65,46 @@ test_that("a stripped player_game file reads back with its values and epv_engine
   restored <- .restore_epv_engine_attr(back)
   expect_identical(attr(restored, "epv_engine"), "v4")
 })
+
+test_that(".write_browser_parquet enforces SNAPPY codec, strips R metadata, and rejects non-SNAPPY files", {
+  df <- data.frame(season = 2025:2026, round = c(1L, 2L), pred_margin = c(12.5, -4.2))
+  p_ok <- tempfile(fileext = ".parquet")
+  p_uncomp <- tempfile(fileext = ".parquet")
+  p_gzip <- tempfile(fileext = ".parquet")
+  p_zstd <- tempfile(fileext = ".parquet")
+  on.exit(unlink(c(p_ok, p_uncomp, p_gzip, p_zstd)), add = TRUE)
+
+  .write_browser_parquet(df, p_ok)
+  expect_false("r" %in% footer_keys(p_ok))
+  expect_true(.assert_snappy_parquet(p_ok))
+  expect_true(all(.read_parquet_codecs(p_ok) == "SNAPPY"))
+
+  arrow::write_parquet(df, p_uncomp, compression = "uncompressed")
+  expect_true(.assert_snappy_parquet(p_uncomp))
+  expect_true(all(.read_parquet_codecs(p_uncomp) == "UNCOMPRESSED"))
+
+  arrow::write_parquet(df, p_gzip, compression = "gzip")
+  expect_error(.assert_snappy_parquet(p_gzip), "non-SNAPPY")
+
+  arrow::write_parquet(df, p_zstd, compression = "zstd")
+  expect_error(.assert_snappy_parquet(p_zstd), "non-SNAPPY")
+})
+
+test_that(".read_local_parquets_arrow pushes season, round, and column filters identically to R", {
+  df <- data.frame(
+    season = c(2024, 2024, 2025, 2025),
+    round_number = c(1L, 2L, 1L, 2L),
+    val = c(10.1, 20.2, 30.3, 40.4),
+    extra = c("a", "b", "c", "d"),
+    stringsAsFactors = FALSE
+  )
+  p <- tempfile(fileext = ".parquet")
+  on.exit(unlink(p), add = TRUE)
+  arrow::write_parquet(df, p)
+
+  res <- .read_local_parquets_arrow(p, columns = c("season", "round_number", "val"),
+                                    seasons = 2025, rounds = 1L)
+  expect_equal(nrow(res), 1L)
+  expect_equal(names(res), c("season", "round_number", "val"))
+  expect_equal(res$val, 30.3)
+})

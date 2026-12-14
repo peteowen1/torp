@@ -180,69 +180,74 @@ estimate_player_stat_ratings <- function(stat_rating_data, ref_date = NULL,
   if (is.null(params)) params <- default_stat_rating_params()
   if (is.null(stat_defs)) stat_defs <- stat_rating_definitions()
 
-  dt <- .fresh_data_table(stat_rating_data)
-
-  # Ensure date column
-  if (!inherits(dt$match_date_rating, "Date")) {
-    dt[, match_date_rating := as.Date(match_date_rating)]
-  }
+  # Zero-copy date filter before reading stat columns (avoids copying wide table)
+  raw_dates <- stat_rating_data[["match_date_rating"]]
+  if (!inherits(raw_dates, "Date")) raw_dates <- as.Date(raw_dates)
 
   # Determine reference date
   if (is.null(ref_date)) {
-    ref_date <- max(dt$match_date_rating, na.rm = TRUE) + 1L
+    ref_date <- max(raw_dates, na.rm = TRUE) + 1L
   }
   ref_date <- as.Date(ref_date)
 
-  # Filter to matches before ref_date
-  dt <- dt[match_date_rating < ref_date]
-
-  if (nrow(dt) == 0) {
+  keep_idx <- which(!is.na(raw_dates) & raw_dates < ref_date)
+  if (length(keep_idx) == 0L) {
     cli::cli_warn("No match data available before ref_date.")
     return(data.table::data.table())
   }
 
-  # Compute days since and decay weight (using rate lambda for game counting)
-  dt[, days_since := as.numeric(ref_date - match_date_rating)]
-
-  # Ensure avail_only flag exists (rows from .prepare_stat_rating_data zero-TOG expansion)
-  if (!"avail_only" %in% names(dt)) dt[, avail_only := FALSE]
-  dt[is.na(avail_only), avail_only := FALSE]
-
-  # Weighted games count and TOG-adjusted "80s" (full-game equivalents)
-  dt[, .w_rate := exp(-params$lambda_rate * days_since)]
-  dt[, .tog_safe := data.table::fifelse(is.na(tog), 0, as.numeric(tog))]
+  avail_names <- names(stat_rating_data)
+  dates_k <- raw_dates[keep_idx]
+  days_since <- as.numeric(ref_date - dates_k)
+  pid_k <- stat_rating_data[["player_id"]][keep_idx]
+  pname_k <- stat_rating_data[["player_name"]][keep_idx]
+  pos_k <- stat_rating_data[["pos_group"]][keep_idx]
+  mid_k <- stat_rating_data[["match_id"]][keep_idx]
+  tog_raw_k <- as.numeric(stat_rating_data[["tog"]][keep_idx])
+  tog_safe_k <- data.table::fifelse(is.na(tog_raw_k), 0, tog_raw_k)
+  avail_k <- if ("avail_only" %in% avail_names) {
+    av <- stat_rating_data[["avail_only"]][keep_idx]
+    av[is.na(av)] <- FALSE
+    as.logical(av)
+  } else {
+    rep(FALSE, length(keep_idx))
+  }
+  has_lineup <- "lineup_position" %in% avail_names
+  lp_k <- if (has_lineup) stat_rating_data[["lineup_position"]][keep_idx] else NULL
 
   # Player metadata and game counts: exclude availability-only rows
-  dt_played <- dt[avail_only == FALSE]
-  has_lineup <- "lineup_position" %in% names(dt_played)
-  player_meta <- dt_played[, {
-    out <- list(
-      # Name on his most recent row, by date rather than by row order: last()
-      # depended on the input being date-sorted (the batch estimator sorts
-      # first, this one did not), B71.
-      player_name = player_name[which.max(match_date_rating)],
-      # Career/window-MODAL position. Stable by construction, which is why it
-      # varies in only 0.6% of player-seasons and cannot track a mid-season
-      # role change (FABLE-DEFENDER-VALUE-PLAN §7.14a).
-      pos_group = {
-        pg <- pos_group[!is.na(pos_group)]
-        if (length(pg) == 0) NA_character_
-        else { tt <- table(pg); names(tt)[which.max(tt)] }
-      }
-    )
-    if (has_lineup) {
-      # The role he was NAMED in for his most recent match at this ref_date --
-      # a weekly signal, not a modal one. This is what calculate_psr() centres
-      # on when present (§7.15: weekly resolution improved positional
-      # calibration by 0.138 on mean|beta-1|, P 0.956, where finer buckets
-      # added nothing). NA for bench codes, which correctly falls back to
-      # pos_group -- a player on the bench has no named on-field role.
-      out$lineup_position <- lineup_position[which.max(match_date_rating)]
-    }
-    out
-  }, by = player_id]
-  # The listing is a season fact known before the season, so it is read from
-  # the full input, as the batch estimator does, not only rows before ref_date.
+  pl_mask <- !avail_k
+  w_rate_pl <- exp(-params$lambda_rate * days_since[pl_mask])
+  dt_pl_meta <- data.table::data.table(
+    player_id = pid_k[pl_mask],
+    player_name = pname_k[pl_mask],
+    pos_group = pos_k[pl_mask],
+    match_id = mid_k[pl_mask],
+    match_date_rating = dates_k[pl_mask],
+    .w_rate = w_rate_pl,
+    .tog_safe = tog_safe_k[pl_mask]
+  )
+  if (has_lineup) dt_pl_meta[, lineup_position := lp_k[pl_mask]]
+
+  # Most recent name/lineup_position by date (branch outside `[` for GForce efficiency)
+  if (has_lineup) {
+    player_meta <- dt_pl_meta[, {
+      imax <- which.max(match_date_rating)
+      list(player_name = player_name[imax], lineup_position = lineup_position[imax])
+    }, by = player_id]
+  } else {
+    player_meta <- dt_pl_meta[, .(player_name = player_name[which.max(match_date_rating)]), by = player_id]
+  }
+
+  # Fast modal pos_group with alphabetical tie-breaking (exact match to table()/which.max())
+  pos_counts <- dt_pl_meta[!is.na(pos_group), .N, by = .(player_id, pos_group)]
+  if (nrow(pos_counts) > 0L) {
+    data.table::setorder(pos_counts, player_id, -N, pos_group)
+    modal_pos <- pos_counts[!duplicated(player_id), .(player_id, pos_group)]
+    player_meta[modal_pos, pos_group := i.pos_group, on = "player_id"]
+  } else {
+    player_meta[, pos_group := NA_character_]
+  }
   .fill_pos_from_listing(player_meta, .listed_pos_lookup(stat_rating_data),
                          rep(as.integer(format(ref_date, "%Y")), nrow(player_meta)))
   if (has_lineup) {
@@ -250,28 +255,100 @@ estimate_player_stat_ratings <- function(stat_rating_data, ref_date = NULL,
     player_meta[, lineup_position := NULL]
   }
 
-  game_counts <- dt_played[, {
-    first <- !duplicated(match_id)
-    .(n_games = sum(first),
-      wt_games = sum(.w_rate[first], na.rm = TRUE),
-      n_80s = sum(.tog_safe[first], na.rm = TRUE),
-      wt_80s = sum((.w_rate * .tog_safe)[first], na.rm = TRUE))
-  }, by = player_id]
+  # Game counts (deduplicated per player_id + match_id)
+  dt_pl_uniq <- dt_pl_meta[!duplicated(dt_pl_meta, by = c("player_id", "match_id"))]
+  game_counts <- dt_pl_uniq[, .(
+    n_games = .N,
+    wt_games = sum(.w_rate, na.rm = TRUE),
+    n_80s = sum(.tog_safe, na.rm = TRUE),
+    wt_80s = sum(.w_rate * .tog_safe, na.rm = TRUE)
+  ), by = player_id]
+  rm(dt_pl_meta, dt_pl_uniq)
 
-  # Credible interval quantiles
+  # Precompute integer group indices and cached decay vectors (zero wide-table mutation)
+  pos_groups <- names(stat_rating_position_map())
+  pid_all_u <- unique(pid_k)
+  pid_all_int <- match(pid_k, pid_all_u)
+  pos_meta_map <- stats::setNames(player_meta$pos_group, player_meta$player_id)
+  pid_all_pos <- unname(pos_meta_map[pid_all_u])
+  pos_int_k <- match(pos_k, pos_groups)
+  n_pid_all <- length(pid_all_u)
+  n_pos_g <- length(pos_groups)
+
+  # Played-only integer indices for played_only efficiency stats
+  pl_sub <- which(pl_mask)
+  pid_pl_u <- unique(pid_k[pl_sub])
+  pid_pl_int <- match(pid_k[pl_sub], pid_pl_u)
+  pid_pl_pos <- unname(pos_meta_map[pid_pl_u])
+  pos_int_pl <- match(pos_k[pl_sub], pos_groups)
+  n_pid_pl <- length(pid_pl_u)
+  days_since_pl <- days_since[pl_sub]
+
+  # Single-pass 4-column GForce sum helper (bit-exact 0.00e+00 with original data.table)
+  .sum4_by_int <- function(a, b, c_v, d, grp, n_grp) {
+    agg <- data.table::data.table(g = grp, a = a, b = b, c = c_v, d = d)[
+      , .(a = sum(a, na.rm = TRUE), b = sum(b, na.rm = TRUE),
+          c = sum(c, na.rm = TRUE), d = sum(d, na.rm = TRUE)), by = g
+    ]
+    oa <- numeric(n_grp); ob <- numeric(n_grp); oc <- numeric(n_grp); od <- numeric(n_grp)
+    idx <- agg$g
+    oa[idx] <- agg$a; ob[idx] <- agg$b; oc[idx] <- agg$c; od[idx] <- agg$d
+    list(a = oa, b = ob, c = oc, d = od)
+  }
+  .sum2_by_int <- function(a, b, grp, n_grp) {
+    ok <- !is.na(grp)
+    oa <- numeric(n_grp); ob <- numeric(n_grp)
+    if (any(ok)) {
+      agg <- data.table::data.table(g = grp[ok], a = a[ok], b = b[ok])[
+        , .(a = base::sum(a, na.rm = TRUE), b = base::sum(b, na.rm = TRUE)), by = g
+      ]
+      oa[agg$g] <- agg$a; ob[agg$g] <- agg$b
+    }
+    list(a = oa, b = ob)
+  }
+
+  # Cache exp(-lambda * days_since) per unique lambda (full 17-digit double key)
+  w_cache_all <- new.env(parent = emptyenv())
+  w_cache_pl  <- new.env(parent = emptyenv())
+  .get_w <- function(lam, played_only = FALSE) {
+    key <- sprintf("%.17g", lam)
+    env <- if (played_only) w_cache_pl else w_cache_all
+    if (!exists(key, envir = env, inherits = FALSE)) {
+      assign(key, exp(-lam * if (played_only) days_since_pl else days_since), envir = env)
+    }
+    get(key, envir = env, inherits = FALSE)
+  }
+
+  .slice_denom_idx <- function(denom_spec, idx) {
+    parts <- strsplit(denom_spec, "\\+")[[1]]
+    absent <- setdiff(parts, avail_names)
+    if (length(absent) > 0) {
+      cli::cli_warn(c(
+        "Efficiency column spec {.val {denom_spec}}: column(s) {.val {absent}} not found in the stat-rating data.",
+        "i" = "Absent column(s) count as 0, so the stat will rest on its prior for every affected row."
+      ))
+    }
+    res_v <- numeric(length(idx))
+    for (p in intersect(parts, avail_names)) {
+      v <- as.numeric(stat_rating_data[[p]][idx])
+      v[is.na(v)] <- 0
+      res_v <- res_v + v
+    }
+    res_v
+  }
+
   ci_alpha <- (1 - params$credible_level) / 2
-
-  # Process each stat
   rate_defs <- stat_defs[stat_defs$type == "rate", ]
   eff_defs <- stat_defs[stat_defs$type == "efficiency", ]
 
   skill_results <- list()
   skipped_stats <- character(0)
-  na_src_rows <- integer(0)  # rate stat -> played rows whose source value is NA
-  na_succ_rows <- integer(0) # efficiency stat -> played rows whose successes are NA
+  na_src_rows <- integer(0)
+  na_succ_rows <- integer(0)
 
-  # Per-stat lambda/prior: stat_params > category_params > global fallback
-  # (.stat_rate_params / .stat_eff_params, shared with the batch estimator)
+  tog_adj_base <- tog_raw_k
+  tog_adj_base[is.na(tog_adj_base)] <- 1
+  nontog_base <- .nontog_exposure(avail_k)
 
   # --- Rate stats (Gamma-Poisson) ---
   for (i in seq_len(nrow(rate_defs))) {
@@ -279,113 +356,64 @@ estimate_player_stat_ratings <- function(stat_rating_data, ref_date = NULL,
     src_col <- rate_defs$source_col[i]
     stat_cat <- rate_defs$category[i]
 
-    if (!src_col %in% names(dt)) {
+    if (!src_col %in% avail_names) {
       skipped_stats <- c(skipped_stats, stat_nm)
       next
     }
 
-    # Use opponent-adjusted values when available (e.g. disposals_oadj)
     oadj_col <- paste0(src_col, "_oadj")
-    use_col <- if (oadj_col %in% names(dt)) oadj_col else src_col
+    use_col <- if (oadj_col %in% avail_names) oadj_col else src_col
 
-    # Per-stat lambda and prior strength
     rp <- .stat_rate_params(params, stat_nm, stat_cat)
     stat_lambda <- rp$lambda
     prior_str <- rp$prior
 
-    vals <- as.numeric(dt[[use_col]])
-    # An NA source value is "not recorded", not "zero events": the row leaves
-    # both the numerator and the exposure (A198). Availability-only rows are NA
-    # by construction and carry no TOG exposure anyway, so only played rows are
-    # counted and reported.
+    vals <- as.numeric(stat_rating_data[[use_col]][keep_idx])
     na_src <- is.na(vals)
     vals[na_src] <- 0
-    n_na_played <- sum(na_src & !dt$avail_only)
+    n_na_played <- sum(na_src & pl_mask)
     if (n_na_played > 0) na_src_rows[stat_nm] <- n_na_played
 
-    # Use TOG as exposure denominator unless stat is not TOG-adjusted
     is_tog_adj <- is.na(rate_defs$tog_adjusted[i]) || isTRUE(rate_defs$tog_adjusted[i])
-    if (is_tog_adj) {
-      tog_vals <- as.numeric(dt$tog)
-      # NA-TOG convention (B70): a row with unknown TOG is a full game of
-      # exposure HERE (an unknown time on ground should not zero out a real
-      # row's stats), but 0 in .tog_safe above, which feeds the n_80s / wt_80s
-      # game counts (an unknown TOG adds no known 80s). The two differ on
-      # purpose; this is a no-op on current data (0 NA tog on played rows,
-      # 2021-2026, n = 58,324), so unifying them would change no number today.
-      tog_vals[is.na(tog_vals)] <- 1
-    } else {
-      # Not TOG-adjusted: one unit of exposure per row (see
-      # .nontog_exposure() and the B69 switch).
-      tog_vals <- .nontog_exposure(dt$avail_only)
-    }
-    # NA source on a PLAYED row: out of numerator and exposure (A198).
-    # Availability-only rows are NA by construction, so they are left to the
-    # exposure rules above (TOG is 0 on them; non-TOG is the B69 switch).
-    tog_vals[na_src & !dt$avail_only] <- 0
+    tog_vals <- if (is_tog_adj) tog_adj_base else nontog_base
+    if (n_na_played > 0) tog_vals[na_src & pl_mask] <- 0
 
-    w_vec <- exp(-stat_lambda * dt$days_since)
+    w_vec <- .get_w(stat_lambda, played_only = FALSE)
+    wnum <- w_vec * vals
+    wden <- w_vec * tog_vals
 
-    data.table::set(dt, j = ".wnum", value = w_vec * vals)
-    data.table::set(dt, j = ".wden", value = w_vec * tog_vals)
-    data.table::set(dt, j = ".raw_vals", value = vals)
-    data.table::set(dt, j = ".raw_tog", value = tog_vals)
+    s4 <- .sum4_by_int(wnum, wden, vals, tog_vals, pid_all_int, n_pid_all)
+    w_num_p <- s4$a; w_den_p <- s4$b; r_num_p <- s4$c; r_den_p <- s4$d
 
-    agg <- dt[, .(w_num = sum(.wnum, na.rm = TRUE),
-                   w_den = sum(.wden, na.rm = TRUE),
-                   .raw_num = sum(.raw_vals, na.rm = TRUE),
-                   .raw_den = sum(.raw_tog, na.rm = TRUE)), by = player_id]
+    total_exposure <- sum(wden, na.rm = TRUE)
+    grand_mean <- if (total_exposure > 0) sum(wnum, na.rm = TRUE) / total_exposure else 0
 
-    # Position-specific prior: weighted mean within each position group
-    agg[player_meta, pos_group := i.pos_group, on = "player_id"]
+    s2p <- .sum2_by_int(wnum, wden, pos_int_k, n_pos_g)
+    pos_means <- stats::setNames(ifelse(s2p$b > 0, s2p$a / s2p$b, grand_mean), pos_groups)
 
-    # Compute grand mean per game (minutes-weighted)
-    total_exposure <- sum(w_vec * tog_vals, na.rm = TRUE)
-    grand_mean <- if (total_exposure > 0) sum(w_vec * vals, na.rm = TRUE) / total_exposure else 0
+    mu <- pos_means[pid_all_pos]
+    mu[is.na(mu)] <- grand_mean
+    alpha_post <- mu * prior_str + w_num_p
+    beta_post <- prior_str + w_den_p
 
-    # Position-specific prior means (weighted mean within each position group)
-    pos_groups <- names(stat_rating_position_map())
-    pos_means_dt <- dt[!is.na(pos_group),
-      .(pos_mean = if (sum(.wden, na.rm = TRUE) > 0)
-                     sum(.wnum, na.rm = TRUE) / sum(.wden, na.rm = TRUE)
-                   else grand_mean),
-      by = pos_group]
-    pos_means <- stats::setNames(rep(grand_mean, length(pos_groups)), pos_groups)
-    pos_means[pos_means_dt$pos_group] <- pos_means_dt$pos_mean
-
-    # Compute posterior: vectorized position lookup (no R-level loop)
-    agg[, alpha0 := {
-      mu <- pos_means[pos_group]
-      mu[is.na(mu)] <- grand_mean
-      mu * prior_str
-    }]
-
-    agg[, `:=`(
-      alpha_post = alpha0 + w_num,
-      beta_post = prior_str + w_den
-    )]
-
-    # Posterior mean = alpha / beta (per-game rate, full-TOG adjusted)
     rating_col <- paste0(stat_nm, "_rating")
-    lower_col <- paste0(stat_nm, "_rating_lower")
-    upper_col <- paste0(stat_nm, "_rating_upper")
-
-    agg[, (rating_col) := alpha_post / beta_post]
-    if (compute_ci) {
-      agg[, (lower_col) := stats::qgamma(ci_alpha, shape = alpha_post, rate = beta_post)]
-      agg[, (upper_col) := stats::qgamma(1 - ci_alpha, shape = alpha_post, rate = beta_post)]
-    }
-
     raw_col <- paste0(stat_nm, "_raw")
     n80_col <- paste0(stat_nm, "_n80s")
     wt80_col <- paste0(stat_nm, "_wt80s")
-    agg[, (raw_col) := data.table::fifelse(.raw_den > 0, .raw_num / .raw_den, NA_real_)]
-    agg[, (n80_col) := .raw_den]
-    agg[, (wt80_col) := w_den]
 
-    keep_cols <- c("player_id", rating_col, raw_col, n80_col, wt80_col)
-    if (compute_ci) keep_cols <- c(keep_cols, lower_col, upper_col)
-    skill_results[[stat_nm]] <- agg[, keep_cols, with = FALSE]
+    sr_list <- list(
+      player_id = pid_all_u,
+      rating = alpha_post / beta_post,
+      raw = data.table::fifelse(r_den_p > 0, r_num_p / r_den_p, NA_real_),
+      n80s = r_den_p,
+      wt80s = w_den_p
+    )
+    names(sr_list) <- c("player_id", rating_col, raw_col, n80_col, wt80_col)
+    if (compute_ci) {
+      sr_list[[paste0(stat_nm, "_rating_lower")]] <- stats::qgamma(ci_alpha, shape = alpha_post, rate = beta_post)
+      sr_list[[paste0(stat_nm, "_rating_upper")]] <- stats::qgamma(1 - ci_alpha, shape = alpha_post, rate = beta_post)
+    }
+    skill_results[[stat_nm]] <- data.table::as.data.table(sr_list)
   }
 
   # --- Efficiency stats (Beta-Binomial) ---
@@ -399,114 +427,84 @@ estimate_player_stat_ratings <- function(stat_rating_data, ref_date = NULL,
       next
     }
 
-    # Filter rows based on played_only flag. dt_played (avail_only == FALSE;
-    # avail_only has no NA left after the fix-up above) is the same subset, so
-    # reuse it rather than re-subsetting the wide table for every stat.
     use_played_only <- !is.na(eff_defs$played_only[i]) && isTRUE(eff_defs$played_only[i])
-    dt_eff <- if (use_played_only) dt_played else dt
+    row_idx <- if (use_played_only) keep_idx[pl_sub] else keep_idx
+    av_eff  <- if (use_played_only) rep(FALSE, length(pl_sub)) else avail_k
+    p_int   <- if (use_played_only) pid_pl_int else pid_all_int
+    p_u     <- if (use_played_only) pid_pl_u else pid_all_u
+    p_pos   <- if (use_played_only) pid_pl_pos else pid_all_pos
+    n_p     <- if (use_played_only) n_pid_pl else n_pid_all
+    pos_i   <- if (use_played_only) pos_int_pl else pos_int_k
 
-    # Per-stat lambda and prior strength
     ep <- .stat_eff_params(params, stat_nm)
     stat_lambda <- ep$lambda
     prior_str <- ep$prior
 
-    # Get success and attempt vectors
-    if (success_spec %in% names(dt_eff)) {
-      successes <- as.numeric(dt_eff[[success_spec]])
+    successes <- if (success_spec %in% avail_names) {
+      as.numeric(stat_rating_data[[success_spec]][row_idx])
     } else {
-      successes <- .compute_stat_rating_denominator(dt_eff, success_spec)
+      .slice_denom_idx(success_spec, row_idx)
     }
-    # NA successes mean the outcome was not recorded, which is not the same as
-    # "none succeeded": the row leaves successes AND attempts (A202). Counting it
-    # as 0 successes against a full attempt count pulled the rate down.
     na_succ <- is.na(successes)
     successes[na_succ] <- 0
 
-    attempts <- .compute_stat_rating_denominator(dt_eff, attempts_spec)
+    attempts <- .slice_denom_idx(attempts_spec, row_idx)
     attempts[is.na(attempts)] <- 0
     attempts[na_succ] <- 0
-    n_na_played <- sum(na_succ & !dt_eff$avail_only)
+    n_na_played <- sum(na_succ & !av_eff)
     if (n_na_played > 0) na_succ_rows[stat_nm] <- n_na_played
-
-    # Ensure successes <= attempts
     successes <- pmin(successes, attempts)
 
-    w_vec <- exp(-stat_lambda * dt_eff$days_since)
+    w_vec <- .get_w(stat_lambda, played_only = use_played_only)
+    wnum <- w_vec * successes
+    wden <- w_vec * attempts
 
-    data.table::set(dt_eff, j = ".wnum", value = w_vec * successes)
-    data.table::set(dt_eff, j = ".wden", value = w_vec * attempts)
-    data.table::set(dt_eff, j = ".eff_successes", value = successes)
-    data.table::set(dt_eff, j = ".eff_attempts", value = attempts)
-    data.table::set(dt_eff, j = ".eff_w", value = w_vec)
+    s4 <- .sum4_by_int(wnum, wden, successes, attempts, p_int, n_p)
+    w_num_p <- s4$a; w_den_p <- s4$b; r_succ_p <- s4$c; r_att_p <- s4$d
 
-    agg <- dt_eff[, .(w_num = sum(.wnum, na.rm = TRUE),
-                   w_den = sum(.wden, na.rm = TRUE),
-                   .raw_succ = sum(.eff_successes, na.rm = TRUE),
-                   .raw_att = sum(.eff_attempts, na.rm = TRUE),
-                   .wt_att = sum(.eff_w * .eff_attempts, na.rm = TRUE)), by = player_id]
-
-    agg[player_meta, pos_group := i.pos_group, on = "player_id"]
-
-    # Grand mean proportion
-    total_attempts <- sum(w_vec * attempts, na.rm = TRUE)
-    grand_prop <- if (total_attempts > 0) sum(w_vec * successes, na.rm = TRUE) / total_attempts else 0.5
+    tot_att <- sum(wden, na.rm = TRUE)
+    grand_prop <- if (tot_att > 0) sum(wnum, na.rm = TRUE) / tot_att else 0.5
     grand_prop <- max(min(grand_prop, 1 - 1e-6), 1e-6)
 
-    # Position-specific proportions (vectorized lookup instead of per-group loop)
     use_pos <- is.na(eff_defs$pos_adjusted[i]) || isTRUE(eff_defs$pos_adjusted[i])
-    pos_props <- stats::setNames(rep(grand_prop, length(pos_groups)), pos_groups)
     if (use_pos) {
-      pos_props_dt <- dt_eff[!is.na(pos_group),
-        .(pp = {
-          pa <- sum(.wden, na.rm = TRUE)
-          if (pa > 0) max(min(sum(.wnum, na.rm = TRUE) / pa, 1 - 1e-6), 1e-6)
-          else grand_prop
-        }),
-        by = pos_group]
-      pos_props[pos_props_dt$pos_group] <- pos_props_dt$pp
+      s2p <- .sum2_by_int(wnum, wden, pos_i, n_pos_g)
+      pp <- ifelse(s2p$b > 0, s2p$a / s2p$b, grand_prop)
+      pos_props <- stats::setNames(pmax(pmin(pp, 1 - 1e-6), 1e-6), pos_groups)
+      mu0 <- pos_props[p_pos]
+      mu0[is.na(mu0)] <- grand_prop
+    } else {
+      mu0 <- rep(grand_prop, n_p)
     }
 
-    # Vectorized position lookup (no R-level loop)
-    agg[, mu0 := {
-      m <- pos_props[pos_group]
-      m[is.na(m)] <- grand_prop
-      pmax(pmin(m, 1 - 1e-6), 1e-6)
-    }]
+    alpha_post <- mu0 * prior_str + w_num_p
+    beta_post <- (1 - mu0) * prior_str + w_den_p - w_num_p
 
-    agg[, `:=`(
-      alpha_post = mu0 * prior_str + w_num,
-      beta_post = (1 - mu0) * prior_str + w_den - w_num
-    )]
-
-    # Guard against invalid Beta parameters (can occur when weighted
-    # successes exceed weighted attempts due to floating-point decay)
-    n_clamped <- sum(agg$alpha_post <= 0 | agg$beta_post <= 0, na.rm = TRUE)
+    n_clamped <- sum(alpha_post <= 0 | beta_post <= 0, na.rm = TRUE)
     if (n_clamped > 0) {
       cli::cli_warn("Efficiency stat {.val {stat_nm}}: {n_clamped} player(s) had invalid Beta parameters, clamping to 1e-4")
     }
-    agg[alpha_post <= 0, alpha_post := 1e-4]
-    agg[beta_post <= 0, beta_post := 1e-4]
+    alpha_post[alpha_post <= 0] <- 1e-4
+    beta_post[beta_post <= 0] <- 1e-4
 
     rating_col <- paste0(stat_nm, "_rating")
-    lower_col <- paste0(stat_nm, "_rating_lower")
-    upper_col <- paste0(stat_nm, "_rating_upper")
-
-    agg[, (rating_col) := alpha_post / (alpha_post + beta_post)]
-    if (compute_ci) {
-      agg[, (lower_col) := stats::qbeta(ci_alpha, alpha_post, beta_post)]
-      agg[, (upper_col) := stats::qbeta(1 - ci_alpha, alpha_post, beta_post)]
-    }
-
     raw_col <- paste0(stat_nm, "_raw")
     att_col <- paste0(stat_nm, "_attempts")
     wt_att_col <- paste0(stat_nm, "_wt_attempts")
-    agg[, (raw_col) := data.table::fifelse(.raw_att > 0, .raw_succ / .raw_att, NA_real_)]
-    agg[, (att_col) := .raw_att]
-    agg[, (wt_att_col) := .wt_att]
 
-    keep_cols <- c("player_id", rating_col, raw_col, att_col, wt_att_col)
-    if (compute_ci) keep_cols <- c(keep_cols, lower_col, upper_col)
-    skill_results[[stat_nm]] <- agg[, keep_cols, with = FALSE]
+    sr_list <- list(
+      player_id = p_u,
+      rating = alpha_post / (alpha_post + beta_post),
+      raw = data.table::fifelse(r_att_p > 0, r_succ_p / r_att_p, NA_real_),
+      att = r_att_p,
+      wt_att = w_den_p
+    )
+    names(sr_list) <- c("player_id", rating_col, raw_col, att_col, wt_att_col)
+    if (compute_ci) {
+      sr_list[[paste0(stat_nm, "_rating_lower")]] <- stats::qbeta(ci_alpha, alpha_post, beta_post)
+      sr_list[[paste0(stat_nm, "_rating_upper")]] <- stats::qbeta(1 - ci_alpha, alpha_post, beta_post)
+    }
+    skill_results[[stat_nm]] <- data.table::as.data.table(sr_list)
   }
 
   if (length(skipped_stats) > 0) {
@@ -514,11 +512,6 @@ estimate_player_stat_ratings <- function(stat_rating_data, ref_date = NULL,
   }
   .warn_na_rate_source(na_src_rows)
   .warn_na_efficiency_success(na_succ_rows)
-
-  # Clean up temp columns
-  tmp_cols <- intersect(c(".wnum", ".wden", ".w_rate", ".tog_safe", ".raw_vals", ".raw_tog",
-                          ".eff_successes", ".eff_attempts", ".eff_w"), names(dt))
-  for (tc in tmp_cols) data.table::set(dt, j = tc, value = NULL)
 
   # Assemble result
   result <- data.table::copy(player_meta)
@@ -792,37 +785,54 @@ estimate_player_stat_ratings <- function(stat_rating_data, ref_date = NULL,
   if (is.null(params)) params <- default_stat_rating_params()
   if (is.null(stat_defs)) stat_defs <- stat_rating_definitions()
 
-  # === One-time setup ===
+  # === One-time zero-copy setup (no deep-copy of wide stat_rating_data) ===
   t_batch_start <- proc.time()
-  dt <- .fresh_data_table(stat_rating_data)
-  if (!inherits(dt$match_date_rating, "Date"))
-    dt[, match_date_rating := as.Date(match_date_rating)]
-  if (!"avail_only" %in% names(dt)) dt[, avail_only := FALSE]
-  dt[is.na(avail_only), avail_only := FALSE]
-  data.table::setorder(dt, match_date_rating)
+  avail_names <- names(stat_rating_data)
+  raw_dates <- stat_rating_data[["match_date_rating"]]
+  if (!inherits(raw_dates, "Date")) raw_dates <- as.Date(raw_dates)
+  ord_d <- order(raw_dates, na.last = FALSE)
+  dates_all <- raw_dates[ord_d]
+  rm(raw_dates)
+
+  pid_all <- stat_rating_data[["player_id"]][ord_d]
+  pname_all <- stat_rating_data[["player_name"]][ord_d]
+  pos_all <- stat_rating_data[["pos_group"]][ord_d]
+  mid_all <- stat_rating_data[["match_id"]][ord_d]
+  tog_raw_all <- as.numeric(stat_rating_data[["tog"]][ord_d])
+  avail_all <- if ("avail_only" %in% avail_names) {
+    av <- stat_rating_data[["avail_only"]][ord_d]
+    av[is.na(av)] <- FALSE
+    as.logical(av)
+  } else {
+    rep(FALSE, length(ord_d))
+  }
 
   ref_dates_sorted <- sort(unique(as.Date(ref_dates)))
   n_dates <- length(ref_dates_sorted)
 
   # Numeric day offsets relative to earliest match (keeps exp() stable)
-  d0 <- as.numeric(min(dt$match_date_rating))
-  dt[, .d := as.numeric(match_date_rating) - d0]
+  d0 <- as.numeric(min(dates_all))
+  d_all <- as.numeric(dates_all) - d0
   ref_d <- as.numeric(ref_dates_sorted) - d0
 
-  # Player metadata: latest name from all data, position via cumsum per ref_date
-  dt_played <- dt[avail_only == FALSE]
-  player_meta <- dt_played[, .(
-    player_name = data.table::last(player_name)
-  ), by = player_id]
+  # Player metadata from played rows
+  pl_sub <- which(!avail_all)
+  dt_pl <- data.table::data.table(
+    player_id = pid_all[pl_sub],
+    player_name = pname_all[pl_sub],
+    pos_group = pos_all[pl_sub],
+    match_id = mid_all[pl_sub],
+    match_date_rating = dates_all[pl_sub],
+    tog = tog_raw_all[pl_sub],
+    .d = d_all[pl_sub]
+  )
+  player_meta <- dt_pl[, .(player_name = data.table::last(player_name)), by = player_id]
 
-  all_pids <- player_meta$player_id
-  pos_groups <- names(stat_rating_position_map())
+  all_pids <- sort(unique(player_meta$player_id))
+  pos_groups_alpha <- sort(names(stat_rating_position_map()))
 
   # Per-(player, ref_date) modal position via cumulative position counts.
-  # Sort pos_groups alphabetically to match table()/which.max() tie-breaking
-  # in the single-date function.
-  pos_groups_alpha <- sort(pos_groups)
-  pos_track <- dt_played[!is.na(pos_group), .(player_id, match_date_rating, pos_group)]
+  pos_track <- dt_pl[!is.na(pos_group), .(player_id, match_date_rating, pos_group)]
   for (pg in pos_groups_alpha)
     pos_track[, (pg) := as.integer(pos_group == pg)]
   data.table::setorder(pos_track, player_id, match_date_rating)
@@ -830,108 +840,155 @@ estimate_player_stat_ratings <- function(stat_rating_data, ref_date = NULL,
     pos_track[, (pg) := cumsum(.SD[[1L]]), by = player_id, .SDcols = pg]
   pos_cum <- pos_track[, c("player_id", "match_date_rating", pos_groups_alpha), with = FALSE]
 
-  # Rolling join to get cumulative position counts at each ref_date per player
-  pos_lookup <- .ref_lookup_skeleton(all_pids, ref_dates_sorted, id_col = "player_id")
+  p_lookup <- .ref_lookup_skeleton(all_pids, ref_dates_sorted, id_col = "player_id")
   data.table::setkeyv(pos_cum, c("player_id", "match_date_rating"))
-  pos_joined <- pos_cum[pos_lookup,
+  pos_joined <- pos_cum[p_lookup,
     on = .(player_id, match_date_rating = join_d), roll = TRUE]
   pos_vals <- as.matrix(pos_joined[, pos_groups_alpha, with = FALSE])
   pos_vals[is.na(pos_vals)] <- 0L
   has_any <- rowSums(pos_vals) > 0
   modal_idx <- max.col(pos_vals, ties.method = "first")
-  pos_joined[, `:=`(pos_group = NA_character_, ref_idx = pos_lookup$ref_idx)]
+  pos_joined[, `:=`(pos_group = NA_character_, ref_idx = p_lookup$ref_idx)]
   pos_joined[has_any, pos_group := pos_groups_alpha[modal_idx[has_any]]]
-  # pos_meta: (player_id, ref_idx, pos_group) — per-ref_date modal position
   pos_meta <- pos_joined[, .(player_id, ref_idx, pos_group)]
-  # No games before this ref_date: his club listing for that season
-  # (STAT_RATE_LISTED_POS_PRIOR; off = published behaviour).
-  .fill_pos_from_listing(pos_meta, .listed_pos_lookup(dt),
+  .fill_pos_from_listing(pos_meta, .listed_pos_lookup(stat_rating_data),
                          as.integer(format(ref_dates_sorted[pos_meta$ref_idx], "%Y")))
 
-  # === Rolling-join lookup helper ===
-  # Given a cumsum table (grp, match_date_rating, cum_num, cum_den) sorted
-  # by (grp, match_date_rating), look up values at each ref_date per group.
-  # Uses ref_date - 1 for strict < semantics (Date is integer days).
-  # Returns data.table(grp, ref_idx, cum_num, cum_den).
-  .lookup_cumsums <- function(cs, grps, grp_col = "grp") {
-    lookup <- .ref_lookup_skeleton(grps, ref_dates_sorted)
-    data.table::setnames(cs, grp_col, "grp", skip_absent = TRUE)
-    data.table::setkeyv(cs, c("grp", "match_date_rating"))
-    joined <- cs[lookup, .(grp = i.grp, ref_idx = i.ref_idx,
-                           cum_num = x.cum_num, cum_den = x.cum_den),
-                 on = .(grp, match_date_rating = join_d), roll = TRUE]
-    joined[is.na(cum_num), `:=`(cum_num = 0, cum_den = 0)]
-    joined
+  # === Precompute O(1) rolling-join index maps ONCE for all stats ===
+  # Eliminates 220+ redundant sorts, CJ() allocations, and rolling joins inside loops.
+  .build_roll_plan <- function(sub_pos_in_ord_d) {
+    p_vec <- pid_all[sub_pos_in_ord_d]
+    d_vec <- dates_all[sub_pos_in_ord_d]
+    pos_vec <- pos_all[sub_pos_in_ord_d]
+
+    ord_p <- order(p_vec, d_vec, method = "radix")
+    p_idx_dt <- data.table::data.table(grp = p_vec[ord_p], match_date_rating = d_vec[ord_p], .r = seq_along(ord_p))
+    data.table::setkeyv(p_idx_dt, c("grp", "match_date_rating"))
+    p_roll <- p_idx_dt[p_lookup, x..r, on = .(grp = player_id, match_date_rating = join_d), roll = TRUE]
+    g_p <- data.table::rleid(p_vec[ord_p])
+
+    pos_nn <- which(!is.na(pos_vec))
+    pos_lookup <- .ref_lookup_skeleton(pos_groups_alpha, ref_dates_sorted)
+    if (length(pos_nn) > 0L) {
+      ord_pos_rel <- order(pos_vec[pos_nn], d_vec[pos_nn], method = "radix")
+      ord_pos <- pos_nn[ord_pos_rel]
+      pos_idx_dt <- data.table::data.table(grp = pos_vec[ord_pos], match_date_rating = d_vec[ord_pos], .r = seq_along(ord_pos))
+      data.table::setkeyv(pos_idx_dt, c("grp", "match_date_rating"))
+      pos_roll <- pos_idx_dt[pos_lookup, x..r, on = .(grp, match_date_rating = join_d), roll = TRUE]
+      g_pos <- data.table::rleid(pos_vec[ord_pos])
+    } else {
+      ord_pos <- integer(0)
+      pos_roll <- rep(NA_integer_, nrow(pos_lookup))
+      g_pos <- integer(0)
+    }
+
+    glob_roll <- findInterval(as.numeric(ref_dates_sorted - 1L), as.numeric(d_vec))
+
+    list(
+      ord_p = ord_p, g_p = g_p, p_roll = p_roll, p_na = is.na(p_roll),
+      ord_pos = ord_pos, g_pos = g_pos, pos_roll = pos_roll, pos_na = is.na(pos_roll),
+      glob_roll = glob_roll, glob_zero = glob_roll == 0L
+    )
   }
 
-  # === Game counts via cumsum ===
-  # Deduplicate to one row per (player, match), using lambda_rate decay
-  dt_match <- dt_played[!duplicated(dt_played, by = c("player_id", "match_id"))]
-  dt_match[, .tog_safe := data.table::fifelse(is.na(tog), 0, as.numeric(tog))]
-  lam_rate <- params$lambda_rate
-  dt_match[, .base_w := exp(lam_rate * .d)]
+  plan_all <- .build_roll_plan(seq_along(ord_d))
+  plan_pl  <- if (length(pl_sub) == length(ord_d)) plan_all else .build_roll_plan(pl_sub)
 
-  gc_cs <- dt_match[, .(
-    grp = player_id, match_date_rating,
-    cum_num = .base_w,            # each unique match counts as 1 * base_w
-    cum_den = .base_w * .tog_safe # weighted 80s
-  )]
-  data.table::setorder(gc_cs, grp, match_date_rating)
-  gc_cs[, `:=`(cum_num = cumsum(cum_num), cum_den = cumsum(cum_den)), by = grp]
-
-  # Raw (unweighted) game counts — cumulative count and cumulative TOG
-  gc_raw_cs <- dt_match[, .(grp = player_id, match_date_rating,
-                            cum_num = 1, cum_den = .tog_safe)]
-  data.table::setorder(gc_raw_cs, grp, match_date_rating)
-  gc_raw_cs[, `:=`(cum_num = cumsum(cum_num), cum_den = cumsum(cum_den)), by = grp]
-
-  gc_look <- .lookup_cumsums(gc_cs, all_pids)
-  gc_raw_look <- .lookup_cumsums(gc_raw_cs, all_pids)
-
-  # Build skeleton result: (player × ref_date)
+  # Build skeleton result: (player x ref_date) in exact p_lookup order
   res <- data.table::CJ(player_id = all_pids, ref_idx = seq_len(n_dates))
   res[player_meta, player_name := i.player_name, on = "player_id"]
-  res[pos_meta, pos_group := i.pos_group, on = .(player_id, ref_idx)]
+  res[, pos_group := pos_meta$pos_group]
   res[, ref_date := ref_dates_sorted[ref_idx]]
+  res_ref_idx <- res$ref_idx
+  res_pos_idx <- match(res$pos_group, pos_groups_alpha)
+  res_pos_flat <- ifelse(is.na(res_pos_idx), NA_integer_, (res_pos_idx - 1L) * n_dates + res_ref_idx)
 
-  # Merge game counts (pre-compute final values on gc_look, then join)
-  gc_look[, ref_d_val := ref_d[ref_idx]]
-  gc_look[, `:=`(
-    wt_games = cum_num * exp(-lam_rate * ref_d_val),
-    wt_80s   = cum_den * exp(-lam_rate * ref_d_val)
+  # === Game counts via cumsum (deduplicated per player, match) ===
+  dt_match <- dt_pl[!duplicated(dt_pl, by = c("player_id", "match_id"))]
+  tog_m <- data.table::fifelse(is.na(dt_match$tog), 0, as.numeric(dt_match$tog))
+  lam_rate <- params$lambda_rate
+  bw_m <- exp(lam_rate * dt_match$.d)
+  ord_m <- order(dt_match$player_id, dt_match$match_date_rating, method = "radix")
+  gm_dt <- data.table::data.table(
+    grp = dt_match$player_id[ord_m],
+    match_date_rating = dt_match$match_date_rating[ord_m],
+    wn = bw_m[ord_m], wd = (bw_m * tog_m)[ord_m], rn = 1, rd = tog_m[ord_m]
+  )
+  gm_dt[, `:=`(wn = cumsum(wn), wd = cumsum(wd), rn = cumsum(rn), rd = cumsum(rd)), by = grp]
+  data.table::setkeyv(gm_dt, c("grp", "match_date_rating"))
+  gc_j <- gm_dt[p_lookup, .(wn = x.wn, wd = x.wd, rn = x.rn, rd = x.rd),
+                on = .(grp = player_id, match_date_rating = join_d), roll = TRUE]
+  ref_dec_rate <- exp(-lam_rate * ref_d)[res_ref_idx]
+  res[, `:=`(
+    wt_games = data.table::fifelse(is.na(gc_j$wn), 0, gc_j$wn * ref_dec_rate),
+    wt_80s   = data.table::fifelse(is.na(gc_j$wd), 0, gc_j$wd * ref_dec_rate),
+    n_games  = data.table::fifelse(is.na(gc_j$rn), 0, gc_j$rn),
+    n_80s    = data.table::fifelse(is.na(gc_j$rd), 0, gc_j$rd)
   )]
-  res[gc_look, `:=`(wt_games = i.wt_games, wt_80s = i.wt_80s),
-      on = .(player_id = grp, ref_idx)]
+  rm(dt_pl, dt_match, gm_dt, gc_j, pos_track, pos_cum, pos_joined, pos_vals)
 
-  gc_raw_look[, ref_d_val := ref_d[ref_idx]]
-  res[gc_raw_look, `:=`(n_games = i.cum_num, n_80s = i.cum_den),
-      on = .(player_id = grp, ref_idx)]
+  # Cache exp(lam * d) and exp(-lam * ref_d) by lambda
+  bw_cache_all <- new.env(parent = emptyenv())
+  bw_cache_pl  <- new.env(parent = emptyenv())
+  dec_cache    <- new.env(parent = emptyenv())
+  d_pl <- d_all[pl_sub]
+  .get_bw <- function(lam, played_only = FALSE) {
+    key <- sprintf("%.17g", lam)
+    env <- if (played_only) bw_cache_pl else bw_cache_all
+    if (!exists(key, envir = env, inherits = FALSE)) {
+      assign(key, exp(lam * if (played_only) d_pl else d_all), envir = env)
+    }
+    get(key, envir = env, inherits = FALSE)
+  }
+  .get_dec <- function(lam) {
+    key <- sprintf("%.17g", lam)
+    if (!exists(key, envir = dec_cache, inherits = FALSE)) {
+      assign(key, exp(-lam * ref_d)[res_ref_idx], envir = dec_cache)
+    }
+    get(key, envir = dec_cache, inherits = FALSE)
+  }
+  .slice_denom_ord <- function(denom_spec, idx) {
+    parts <- strsplit(denom_spec, "\\+")[[1]]
+    absent <- setdiff(parts, avail_names)
+    if (length(absent) > 0) {
+      cli::cli_warn(c(
+        "Efficiency column spec {.val {denom_spec}}: column(s) {.val {absent}} not found in the stat-rating data.",
+        "i" = "Absent column(s) count as 0, so the stat will rest on its prior for every affected row."
+      ))
+    }
+    res_v <- numeric(length(idx))
+    for (p in intersect(parts, avail_names)) {
+      v <- as.numeric(stat_rating_data[[p]][idx])
+      v[is.na(v)] <- 0
+      res_v <- res_v + v
+    }
+    res_v
+  }
 
-  # Fill NAs (players with no data before a ref_date)
-  for (col in c("wt_games", "wt_80s", "n_games", "n_80s"))
-    data.table::set(res, which(is.na(res[[col]])), col, 0)
+  tog_adj_base <- tog_raw_all
+  tog_adj_base[is.na(tog_adj_base)] <- 1
+  nontog_base <- .nontog_exposure(avail_all)
+  ord_d_pl <- ord_d[pl_sub]
 
-  # CI quantiles
   ci_alpha <- (1 - params$credible_level) / 2
-
   rate_defs <- stat_defs[stat_defs$type == "rate", ]
   eff_defs  <- stat_defs[stat_defs$type == "efficiency", ]
   skipped_stats <- character(0)
-  na_src_rows <- integer(0)  # rate stat -> played rows whose source value is NA
-  na_succ_rows <- integer(0) # efficiency stat -> played rows whose successes are NA
+  na_src_rows <- integer(0)
+  na_succ_rows <- integer(0)
   t_stats <- proc.time()
 
   n_total_stats <- nrow(rate_defs) + nrow(eff_defs)
   cli::cli_progress_bar("Estimating stat ratings", total = n_total_stats,
                         format = "{cli::pb_bar} {cli::pb_current}/{cli::pb_total} stats [{cli::pb_elapsed}]")
 
-  # === Rate stats (Gamma-Poisson) via cumsum ===
+  # === Rate stats (Gamma-Poisson) via pre-indexed O(1) cumsums ===
   for (i in seq_len(nrow(rate_defs))) {
     stat_nm  <- rate_defs$stat_name[i]
     src_col  <- rate_defs$source_col[i]
     stat_cat <- rate_defs$category[i]
 
-    if (!src_col %in% names(dt)) {
+    if (!src_col %in% avail_names) {
       skipped_stats <- c(skipped_stats, stat_nm)
       cli::cli_progress_update()
       next
@@ -941,109 +998,74 @@ estimate_player_stat_ratings <- function(stat_rating_data, ref_date = NULL,
     lam <- rp$lambda
     prior_str <- rp$prior
 
-    vals <- as.numeric(dt[[src_col]])
-    na_src <- is.na(vals)  # not recorded: out of numerator AND exposure (A198)
+    vals <- as.numeric(stat_rating_data[[src_col]][ord_d])
+    na_src <- is.na(vals)
     vals[na_src] <- 0
-    n_na_played <- sum(na_src & !dt$avail_only)
+    n_na_played <- sum(na_src & !avail_all)
     if (n_na_played > 0) na_src_rows[stat_nm] <- n_na_played
     is_tog_adj <- is.na(rate_defs$tog_adjusted[i]) || isTRUE(rate_defs$tog_adjusted[i])
-    # NA tog -> 1 here but 0 in .tog_safe (80s counts): see the note in
-    # estimate_player_stat_ratings().
-    tog_vals <- if (is_tog_adj) { tv <- as.numeric(dt$tog); tv[is.na(tv)] <- 1; tv } else .nontog_exposure(dt$avail_only)  # B69 switch
-    tog_vals[na_src & !dt$avail_only] <- 0  # NA on a played row: A198 (see estimate_player_stat_ratings())
+    tog_vals <- if (is_tog_adj) tog_adj_base else nontog_base
+    if (n_na_played > 0) tog_vals[na_src & !avail_all] <- 0
 
-    base_w <- exp(lam * dt$.d)
+    base_w <- .get_bw(lam, played_only = FALSE)
+    ref_dec <- .get_dec(lam)
+    wn <- base_w * vals
+    wd <- base_w * tog_vals
 
-    # --- Per-player cumsums ---
-    pcs <- data.table::data.table(
-      grp = dt$player_id, match_date_rating = dt$match_date_rating,
-      cum_num = base_w * vals, cum_den = base_w * tog_vals
+    # 1. Single-pass 4-column per-player cumsum + O(1) lookup
+    cs_p <- data.table::data.table(
+      g = plan_all$g_p,
+      a = wn[plan_all$ord_p], b = wd[plan_all$ord_p],
+      c = vals[plan_all$ord_p], d = tog_vals[plan_all$ord_p]
     )
-    data.table::setorder(pcs, grp, match_date_rating)
-    pcs[, `:=`(cum_num = cumsum(cum_num), cum_den = cumsum(cum_den)), by = grp]
-    p_look <- .lookup_cumsums(pcs, all_pids)
-    p_look[, ref_d_val := ref_d[ref_idx]]
-    p_look[, `:=`(w_num = cum_num * exp(-lam * ref_d_val),
-                  w_den = cum_den * exp(-lam * ref_d_val))]
+    cs_p[, `:=`(a = cumsum(a), b = cumsum(b), c = cumsum(c), d = cumsum(d)), by = g]
+    w_num <- cs_p$a[plan_all$p_roll] * ref_dec; w_num[plan_all$p_na] <- 0
+    w_den <- cs_p$b[plan_all$p_roll] * ref_dec; w_den[plan_all$p_na] <- 0
+    r_num <- cs_p$c[plan_all$p_roll];           r_num[plan_all$p_na] <- 0
+    r_den <- cs_p$d[plan_all$p_roll];           r_den[plan_all$p_na] <- 0
 
-    # --- Per-position cumsums (for priors) ---
-    # exp(-lam*ref) cancels in the ratio, so pos_mean = cum_num_pos / cum_den_pos
-    pos_cs <- data.table::data.table(
-      grp = dt$pos_group, match_date_rating = dt$match_date_rating,
-      cum_num = base_w * vals, cum_den = base_w * tog_vals
-    )
-    pos_cs <- pos_cs[!is.na(grp)]
-    data.table::setorder(pos_cs, grp, match_date_rating)
-    pos_cs[, `:=`(cum_num = cumsum(cum_num), cum_den = cumsum(cum_den)), by = grp]
-    pos_look <- .lookup_cumsums(pos_cs, pos_groups)
+    # 2. Global grand mean via O(1) findInterval
+    g_wn <- cumsum(wn); g_wd <- cumsum(wd)
+    g_num <- numeric(n_dates); g_den <- numeric(n_dates)
+    nz_g <- !plan_all$glob_zero
+    if (any(nz_g)) {
+      g_num[nz_g] <- g_wn[plan_all$glob_roll[nz_g]]
+      g_den[nz_g] <- g_wd[plan_all$glob_roll[nz_g]]
+    }
+    grand_mean_d <- data.table::fifelse(g_den > 0, g_num / g_den, 0)
+    grand_mean_res <- grand_mean_d[res_ref_idx]
 
-    # Global cumsums (for fallback grand mean — ratio so scaling cancels)
-    glob_cs <- data.table::data.table(
-      grp = "ALL", match_date_rating = dt$match_date_rating,
-      cum_num = base_w * vals, cum_den = base_w * tog_vals
-    )
-    data.table::setorder(glob_cs, grp, match_date_rating)
-    glob_cs[, `:=`(cum_num = cumsum(cum_num), cum_den = cumsum(cum_den)), by = grp]
-    g_look <- .lookup_cumsums(glob_cs, "ALL")
-    g_look[, grand_mean := data.table::fifelse(cum_den > 0, cum_num / cum_den, 0)]
-
-    # Build position mean lookup: (pos_group, ref_idx) -> pos_mean
-    pos_look[, pos_mean := data.table::fifelse(cum_den > 0, cum_num / cum_den, NA_real_)]
-    # Merge grand_mean as fallback
-    pos_look[g_look, grand_mean := i.grand_mean, on = "ref_idx"]
-    pos_look[is.na(pos_mean), pos_mean := grand_mean]
-
-    # Merge into per-player lookup: need per-ref_date pos_group
-    p_look[pos_meta, pos_group := i.pos_group, on = .(grp = player_id, ref_idx)]
-    p_look[pos_look, pos_mean := i.pos_mean, on = .(pos_group = grp, ref_idx)]
-    # Fallback for unknown position
-    p_look[g_look, grand_mean := i.grand_mean, on = "ref_idx"]
-    p_look[is.na(pos_mean), pos_mean := grand_mean]
-
-    # Posterior
-    p_look[, alpha0 := pos_mean * prior_str]
-    p_look[, `:=`(alpha_post = alpha0 + w_num, beta_post = prior_str + w_den)]
-
-    rating_col <- paste0(stat_nm, "_rating")
-    raw_col    <- paste0(stat_nm, "_raw")
-    n80_col    <- paste0(stat_nm, "_n80s")
-    wt80_col   <- paste0(stat_nm, "_wt80s")
-
-    p_look[, (rating_col) := alpha_post / beta_post]
-
-    # Raw rate (unweighted) — need raw cumsums separately
-    raw_cs <- data.table::data.table(
-      grp = dt$player_id, match_date_rating = dt$match_date_rating,
-      cum_num = vals, cum_den = tog_vals
-    )
-    data.table::setorder(raw_cs, grp, match_date_rating)
-    raw_cs[, `:=`(cum_num = cumsum(cum_num), cum_den = cumsum(cum_den)), by = grp]
-    raw_look <- .lookup_cumsums(raw_cs, all_pids)
-    p_look[raw_look, `:=`(.raw_num = i.cum_num, .raw_den = i.cum_den),
-           on = .(grp, ref_idx)]
-    p_look[, (raw_col) := data.table::fifelse(.raw_den > 0, .raw_num / .raw_den, NA_real_)]
-    p_look[, (n80_col) := .raw_den]
-    p_look[, (wt80_col) := w_den]
-
-    # CI
-    if (compute_ci) {
-      lower_col <- paste0(stat_nm, "_rating_lower")
-      upper_col <- paste0(stat_nm, "_rating_upper")
-      p_look[, (lower_col) := stats::qgamma(ci_alpha, shape = alpha_post, rate = beta_post)]
-      p_look[, (upper_col) := stats::qgamma(1 - ci_alpha, shape = alpha_post, rate = beta_post)]
-      merge_cols <- c(rating_col, raw_col, n80_col, wt80_col, lower_col, upper_col)
+    # 3. Per-position prior via single integer-grouped cumsum + O(1) flat index
+    if (length(plan_all$ord_pos) > 0L) {
+      cs_pos <- data.table::data.table(
+        g = plan_all$g_pos, a = wn[plan_all$ord_pos], b = wd[plan_all$ord_pos]
+      )
+      cs_pos[, `:=`(a = cumsum(a), b = cumsum(b)), by = g]
+      pm_num <- cs_pos$a[plan_all$pos_roll]; pm_num[plan_all$pos_na] <- 0
+      pm_den <- cs_pos$b[plan_all$pos_roll]; pm_den[plan_all$pos_na] <- 0
+      pos_mean_flat <- data.table::fifelse(pm_den > 0, pm_num / pm_den, NA_real_)
+      pos_mean_res <- pos_mean_flat[res_pos_flat]
+      pos_mean_res[is.na(pos_mean_res)] <- grand_mean_res[is.na(pos_mean_res)]
     } else {
-      merge_cols <- c(rating_col, raw_col, n80_col, wt80_col)
+      pos_mean_res <- grand_mean_res
     }
 
-    # Merge into result via keyed join
-    data.table::setkeyv(p_look, c("grp", "ref_idx"))
-    res[p_look, (merge_cols) := mget(paste0("i.", merge_cols)),
-        on = .(player_id = grp, ref_idx)]
+    # 4. Posterior & direct zero-join write into `res`
+    alpha_post <- pos_mean_res * prior_str + w_num
+    beta_post  <- prior_str + w_den
+
+    data.table::set(res, j = paste0(stat_nm, "_rating"), value = alpha_post / beta_post)
+    data.table::set(res, j = paste0(stat_nm, "_raw"),    value = data.table::fifelse(r_den > 0, r_num / r_den, NA_real_))
+    data.table::set(res, j = paste0(stat_nm, "_n80s"),   value = r_den)
+    data.table::set(res, j = paste0(stat_nm, "_wt80s"),  value = w_den)
+    if (compute_ci) {
+      data.table::set(res, j = paste0(stat_nm, "_rating_lower"), value = stats::qgamma(ci_alpha, shape = alpha_post, rate = beta_post))
+      data.table::set(res, j = paste0(stat_nm, "_rating_upper"), value = stats::qgamma(1 - ci_alpha, shape = alpha_post, rate = beta_post))
+    }
     cli::cli_progress_update()
   }
 
-  # === Efficiency stats (Beta-Binomial) via cumsum ===
+  # === Efficiency stats (Beta-Binomial) via pre-indexed O(1) cumsums ===
   for (i in seq_len(nrow(eff_defs))) {
     stat_nm       <- eff_defs$stat_name[i]
     success_spec  <- eff_defs$success_col[i]
@@ -1054,133 +1076,90 @@ estimate_player_stat_ratings <- function(stat_rating_data, ref_date = NULL,
       next
     }
 
-    # dt_played is dt[avail_only == FALSE], built once above the stat loops
     use_played_only <- !is.na(eff_defs$played_only[i]) && isTRUE(eff_defs$played_only[i])
-    dt_eff <- if (use_played_only) dt_played else dt
+    plan <- if (use_played_only) plan_pl else plan_all
+    row_idx <- if (use_played_only) ord_d_pl else ord_d
+    av_eff  <- if (use_played_only) rep(FALSE, length(ord_d_pl)) else avail_all
 
     ep <- .stat_eff_params(params, stat_nm)
     lam <- ep$lambda
     prior_str <- ep$prior
 
-    # Successes and attempts
-    successes <- if (success_spec %in% names(dt_eff)) {
-      as.numeric(dt_eff[[success_spec]])
+    successes <- if (success_spec %in% avail_names) {
+      as.numeric(stat_rating_data[[success_spec]][row_idx])
     } else {
-      .compute_stat_rating_denominator(dt_eff, success_spec)
+      .slice_denom_ord(success_spec, row_idx)
     }
-    na_succ <- is.na(successes)  # unrecorded: out of successes AND attempts (A202)
+    na_succ <- is.na(successes)
     successes[na_succ] <- 0
 
-    attempts <- .compute_stat_rating_denominator(dt_eff, attempts_spec)
+    attempts <- .slice_denom_ord(attempts_spec, row_idx)
     attempts[is.na(attempts)] <- 0
     attempts[na_succ] <- 0
-    n_na_played <- sum(na_succ & !dt_eff$avail_only)
+    n_na_played <- sum(na_succ & !av_eff)
     if (n_na_played > 0) na_succ_rows[stat_nm] <- n_na_played
     successes <- pmin(successes, attempts)
 
-    base_w <- exp(lam * dt_eff$.d)
+    base_w <- .get_bw(lam, played_only = use_played_only)
+    ref_dec <- .get_dec(lam)
+    wn <- base_w * successes
+    wd <- base_w * attempts
 
-    # Per-player cumsums (weighted successes and weighted attempts)
-    pcs <- data.table::data.table(
-      grp = dt_eff$player_id, match_date_rating = dt_eff$match_date_rating,
-      cum_num = base_w * successes, cum_den = base_w * attempts
+    # 1. Single-pass 4-column per-player cumsum + O(1) lookup
+    cs_p <- data.table::data.table(
+      g = plan$g_p,
+      a = wn[plan$ord_p], b = wd[plan$ord_p],
+      c = successes[plan$ord_p], d = attempts[plan$ord_p]
     )
-    data.table::setorder(pcs, grp, match_date_rating)
-    pcs[, `:=`(cum_num = cumsum(cum_num), cum_den = cumsum(cum_den)), by = grp]
-    p_look <- .lookup_cumsums(pcs, all_pids)
-    p_look[, ref_d_val := ref_d[ref_idx]]
-    p_look[, `:=`(w_num = cum_num * exp(-lam * ref_d_val),
-                  w_den = cum_den * exp(-lam * ref_d_val))]
+    cs_p[, `:=`(a = cumsum(a), b = cumsum(b), c = cumsum(c), d = cumsum(d)), by = g]
+    w_num <- cs_p$a[plan$p_roll] * ref_dec; w_num[plan$p_na] <- 0
+    w_den <- cs_p$b[plan$p_roll] * ref_dec; w_den[plan$p_na] <- 0
+    r_succ <- cs_p$c[plan$p_roll];          r_succ[plan$p_na] <- 0
+    r_att  <- cs_p$d[plan$p_roll];          r_att[plan$p_na] <- 0
 
-    # Position priors (ratio — scaling cancels)
+    # 2. Global grand proportion
+    g_wn <- cumsum(wn); g_wd <- cumsum(wd)
+    g_num <- numeric(n_dates); g_den <- numeric(n_dates)
+    nz_g <- !plan$glob_zero
+    if (any(nz_g)) {
+      g_num[nz_g] <- g_wn[plan$glob_roll[nz_g]]
+      g_den[nz_g] <- g_wd[plan$glob_roll[nz_g]]
+    }
+    gp_d <- data.table::fifelse(g_den > 0, g_num / g_den, 0.5)
+    gp_d <- pmax(pmin(gp_d, 1 - 1e-6), 1e-6)
+    grand_prop_res <- gp_d[res_ref_idx]
+
+    # 3. Position priors
     use_pos <- is.na(eff_defs$pos_adjusted[i]) || isTRUE(eff_defs$pos_adjusted[i])
-    if (use_pos) {
-      pos_cs <- data.table::data.table(
-        grp = dt_eff$pos_group, match_date_rating = dt_eff$match_date_rating,
-        cum_num = base_w * successes, cum_den = base_w * attempts
+    if (use_pos && length(plan$ord_pos) > 0L) {
+      cs_pos <- data.table::data.table(
+        g = plan$g_pos, a = wn[plan$ord_pos], b = wd[plan$ord_pos]
       )
-      pos_cs <- pos_cs[!is.na(grp)]
-      data.table::setorder(pos_cs, grp, match_date_rating)
-      pos_cs[, `:=`(cum_num = cumsum(cum_num), cum_den = cumsum(cum_den)), by = grp]
-      pos_look <- .lookup_cumsums(pos_cs, pos_groups)
-      pos_look[, pos_prop := {
-        pp <- data.table::fifelse(cum_den > 0, cum_num / cum_den, NA_real_)
-        pmax(pmin(pp, 1 - 1e-6), 1e-6)
-      }]
-    }
-
-    # Grand proportion
-    glob_cs <- data.table::data.table(
-      grp = "ALL", match_date_rating = dt_eff$match_date_rating,
-      cum_num = base_w * successes, cum_den = base_w * attempts
-    )
-    data.table::setorder(glob_cs, grp, match_date_rating)
-    glob_cs[, `:=`(cum_num = cumsum(cum_num), cum_den = cumsum(cum_den)), by = grp]
-    g_look <- .lookup_cumsums(glob_cs, "ALL")
-    g_look[, grand_prop := {
-      gp <- data.table::fifelse(cum_den > 0, cum_num / cum_den, 0.5)
-      pmax(pmin(gp, 1 - 1e-6), 1e-6)
-    }]
-
-    # Merge position/grand priors into player lookup
-    p_look[pos_meta, pos_group := i.pos_group, on = .(grp = player_id, ref_idx)]
-    if (use_pos) {
-      p_look[pos_look, pos_prop := i.pos_prop, on = .(pos_group = grp, ref_idx)]
-    }
-    p_look[g_look, grand_prop := i.grand_prop, on = "ref_idx"]
-    if (use_pos) {
-      p_look[is.na(pos_prop), pos_prop := grand_prop]
-      p_look[, mu0 := pos_prop]
+      cs_pos[, `:=`(a = cumsum(a), b = cumsum(b)), by = g]
+      pm_num <- cs_pos$a[plan$pos_roll]; pm_num[plan$pos_na] <- 0
+      pm_den <- cs_pos$b[plan$pos_roll]; pm_den[plan$pos_na] <- 0
+      pp_flat <- pmax(pmin(data.table::fifelse(pm_den > 0, pm_num / pm_den, NA_real_), 1 - 1e-6), 1e-6)
+      mu0 <- pp_flat[res_pos_flat]
+      mu0[is.na(mu0)] <- grand_prop_res[is.na(mu0)]
     } else {
-      p_look[, mu0 := grand_prop]
+      mu0 <- grand_prop_res
     }
-    p_look[is.na(mu0), mu0 := 0.5]
+    mu0[is.na(mu0)] <- 0.5
 
-    # Posterior
-    p_look[, `:=`(
-      alpha_post = mu0 * prior_str + w_num,
-      beta_post  = (1 - mu0) * prior_str + w_den - w_num
-    )]
-    # Guard against invalid Beta params
-    p_look[alpha_post <= 0, alpha_post := 1e-4]
-    p_look[beta_post  <= 0, beta_post  := 1e-4]
+    # 4. Posterior & direct zero-join write into `res`
+    alpha_post <- mu0 * prior_str + w_num
+    beta_post  <- (1 - mu0) * prior_str + w_den - w_num
+    alpha_post[alpha_post <= 0] <- 1e-4
+    beta_post[beta_post <= 0]   <- 1e-4
 
-    rating_col <- paste0(stat_nm, "_rating")
-    raw_col    <- paste0(stat_nm, "_raw")
-    att_col    <- paste0(stat_nm, "_attempts")
-    wt_att_col <- paste0(stat_nm, "_wt_attempts")
-
-    p_look[, (rating_col) := alpha_post / (alpha_post + beta_post)]
-
-    # Raw (unweighted) cumsums for raw rate and attempt counts
-    raw_cs <- data.table::data.table(
-      grp = dt_eff$player_id, match_date_rating = dt_eff$match_date_rating,
-      cum_num = successes, cum_den = attempts
-    )
-    data.table::setorder(raw_cs, grp, match_date_rating)
-    raw_cs[, `:=`(cum_num = cumsum(cum_num), cum_den = cumsum(cum_den)), by = grp]
-    raw_look <- .lookup_cumsums(raw_cs, all_pids)
-    p_look[raw_look, `:=`(.raw_succ = i.cum_num, .raw_att = i.cum_den),
-           on = .(grp, ref_idx)]
-    p_look[, (raw_col) := data.table::fifelse(.raw_att > 0, .raw_succ / .raw_att, NA_real_)]
-    p_look[, (att_col) := .raw_att]
-    p_look[, (wt_att_col) := w_den]
-
-    # CI
+    data.table::set(res, j = paste0(stat_nm, "_rating"),      value = alpha_post / (alpha_post + beta_post))
+    data.table::set(res, j = paste0(stat_nm, "_raw"),         value = data.table::fifelse(r_att > 0, r_succ / r_att, NA_real_))
+    data.table::set(res, j = paste0(stat_nm, "_attempts"),    value = r_att)
+    data.table::set(res, j = paste0(stat_nm, "_wt_attempts"), value = w_den)
     if (compute_ci) {
-      lower_col <- paste0(stat_nm, "_rating_lower")
-      upper_col <- paste0(stat_nm, "_rating_upper")
-      p_look[, (lower_col) := stats::qbeta(ci_alpha, alpha_post, beta_post)]
-      p_look[, (upper_col) := stats::qbeta(1 - ci_alpha, alpha_post, beta_post)]
-      merge_cols <- c(rating_col, raw_col, att_col, wt_att_col, lower_col, upper_col)
-    } else {
-      merge_cols <- c(rating_col, raw_col, att_col, wt_att_col)
+      data.table::set(res, j = paste0(stat_nm, "_rating_lower"), value = stats::qbeta(ci_alpha, alpha_post, beta_post))
+      data.table::set(res, j = paste0(stat_nm, "_rating_upper"), value = stats::qbeta(1 - ci_alpha, alpha_post, beta_post))
     }
-
-    # Merge into result via keyed join
-    data.table::setkeyv(p_look, c("grp", "ref_idx"))
-    res[p_look, (merge_cols) := mget(paste0("i.", merge_cols)),
-        on = .(player_id = grp, ref_idx)]
     cli::cli_progress_update()
   }
 

@@ -16,6 +16,231 @@
   arrow::write_parquet(tab, path)
 }
 
+#' Read CompressionCodec values for all column chunks from a Parquet footer
+#'
+#' Pure-base-R Thrift Compact Protocol parser for Parquet `FileMetaData`. Avoids
+#' extra package dependencies (`arrow::ParquetFileReader` in R does not expose
+#' per-chunk codec metadata, and `nanoparquet` is not in `DESCRIPTION`).
+#'
+#' @param path Character path to a Parquet file on disk.
+#' @return Character vector of codec names (one per row-group column chunk).
+#' @keywords internal
+#' @noRd
+.read_parquet_codecs <- function(path) {
+  sz <- file.info(path)$size
+  if (is.na(sz) || sz < 12) {
+    cli::cli_abort("Browser R2 parquet guard: file is too small to be valid Parquet: {.path {path}}")
+  }
+  con <- file(path, "rb")
+  on.exit(close(con), add = TRUE)
+  seek(con, sz - 8)
+  footer_len <- readBin(con, "integer", n = 1L, size = 4L, endian = "little")
+  magic <- rawToChar(readBin(con, "raw", n = 4L))
+  if (!identical(magic, "PAR1") || is.na(footer_len) || footer_len <= 0L || footer_len > sz - 12) {
+    cli::cli_abort("Browser R2 parquet guard: invalid Parquet magic/footer in {.path {path}}")
+  }
+  seek(con, sz - 8 - footer_len)
+  buf <- as.integer(readBin(con, "raw", n = footer_len))
+  pos <- 1L
+  n_buf <- length(buf)
+
+  read_uvarint <- function() {
+    val <- 0
+    shift <- 1
+    repeat {
+      b <- buf[pos]
+      pos <<- pos + 1L
+      val <- val + (b %% 128L) * shift
+      if (b < 128L) break
+      shift <- shift * 128
+    }
+    val
+  }
+  skip_varint <- function() {
+    repeat {
+      b <- buf[pos]
+      pos <<- pos + 1L
+      if (b < 128L) break
+    }
+  }
+  read_zigzag <- function() {
+    u <- as.integer(read_uvarint())
+    if (bitwAnd(u, 1L) == 0L) bitwShiftR(u, 1L) else -bitwShiftR(u, 1L) - 1L
+  }
+  skip_value <- function(ftype, in_container = FALSE) {
+    if (ftype == 1L || ftype == 2L) {
+      if (in_container) pos <<- pos + 1L
+    } else if (ftype == 3L) {
+      pos <<- pos + 1L
+    } else if (ftype == 4L || ftype == 5L || ftype == 6L) {
+      skip_varint()
+    } else if (ftype == 7L) {
+      pos <<- pos + 8L
+    } else if (ftype == 8L) {
+      n_bytes <- as.integer(read_uvarint())
+      pos <<- pos + n_bytes
+    } else if (ftype == 9L || ftype == 10L) {
+      hdr <- buf[pos]; pos <<- pos + 1L
+      cnt <- bitwShiftR(hdr, 4L)
+      etype <- bitwAnd(hdr, 15L)
+      if (cnt == 15L) cnt <- as.integer(read_uvarint())
+      for (i in seq_len(cnt)) skip_value(etype, in_container = TRUE)
+    } else if (ftype == 11L) {
+      cnt <- as.integer(read_uvarint())
+      if (cnt > 0L) {
+        kv <- buf[pos]; pos <<- pos + 1L
+        ktype <- bitwShiftR(kv, 4L)
+        vtype <- bitwAnd(kv, 15L)
+        for (i in seq_len(cnt)) {
+          skip_value(ktype, in_container = TRUE)
+          skip_value(vtype, in_container = TRUE)
+        }
+      }
+    } else if (ftype == 12L) {
+      skip_struct()
+    }
+  }
+  skip_struct <- function() {
+    repeat {
+      b <- buf[pos]; pos <<- pos + 1L
+      if (b == 0L) break
+      if (bitwShiftR(b, 4L) == 0L) skip_varint()
+      skip_value(bitwAnd(b, 15L), in_container = FALSE)
+    }
+  }
+
+  codec_names <- c(
+    "0" = "UNCOMPRESSED", "1" = "SNAPPY", "2" = "GZIP", "3" = "LZO",
+    "4" = "BROTLI", "5" = "LZ4", "6" = "ZSTD", "7" = "LZ4_RAW"
+  )
+  codecs <- character(0)
+
+  parse_col_metadata <- function() {
+    fid <- 0L
+    repeat {
+      b <- buf[pos]; pos <<- pos + 1L
+      if (b == 0L) break
+      delta <- bitwShiftR(b, 4L)
+      ftype <- bitwAnd(b, 15L)
+      fid <- if (delta == 0L) read_zigzag() else fid + delta
+      if (fid == 4L && ftype == 5L) {
+        c_id <- as.character(read_zigzag())
+        nm <- codec_names[c_id]
+        codecs <<- c(codecs, if (is.na(nm)) paste0("UNKNOWN_", c_id) else unname(nm))
+      } else {
+        skip_value(ftype, in_container = FALSE)
+      }
+    }
+  }
+  parse_col_chunk <- function() {
+    fid <- 0L
+    repeat {
+      b <- buf[pos]; pos <<- pos + 1L
+      if (b == 0L) break
+      delta <- bitwShiftR(b, 4L)
+      ftype <- bitwAnd(b, 15L)
+      fid <- if (delta == 0L) read_zigzag() else fid + delta
+      if (fid == 3L && ftype == 12L) {
+        parse_col_metadata()
+      } else {
+        skip_value(ftype, in_container = FALSE)
+      }
+    }
+  }
+  parse_row_group <- function() {
+    fid <- 0L
+    repeat {
+      b <- buf[pos]; pos <<- pos + 1L
+      if (b == 0L) break
+      delta <- bitwShiftR(b, 4L)
+      ftype <- bitwAnd(b, 15L)
+      fid <- if (delta == 0L) read_zigzag() else fid + delta
+      if (fid == 1L && ftype == 9L) {
+        hdr <- buf[pos]; pos <<- pos + 1L
+        cnt <- bitwShiftR(hdr, 4L)
+        if (cnt == 15L) cnt <- as.integer(read_uvarint())
+        for (i in seq_len(cnt)) parse_col_chunk()
+      } else {
+        skip_value(ftype, in_container = FALSE)
+      }
+    }
+  }
+
+  # Top-level FileMetaData: field 4 is list<RowGroup> row_groups
+  fid <- 0L
+  while (pos <= n_buf) {
+    b <- buf[pos]; pos <- pos + 1L
+    if (b == 0L) break
+    delta <- bitwShiftR(b, 4L)
+    ftype <- bitwAnd(b, 15L)
+    fid <- if (delta == 0L) read_zigzag() else fid + delta
+    if (fid == 4L && ftype == 9L) {
+      hdr <- buf[pos]; pos <- pos + 1L
+      cnt <- bitwShiftR(hdr, 4L)
+      if (cnt == 15L) cnt <- as.integer(read_uvarint())
+      for (i in seq_len(cnt)) parse_row_group()
+    } else {
+      skip_value(ftype, in_container = FALSE)
+    }
+  }
+  codecs
+}
+
+#' Assert a browser-bound Parquet file uses SNAPPY or UNCOMPRESSED codec only
+#'
+#' Browser Parquet readers (e.g. `hyparquet` on `inthegame.blog`) cannot decode
+#' ZSTD/BROTLI/GZIP row-group codecs without extra WASM codecs. Writing with
+#' `compression = "snappy"` and verifying the written Parquet footer catches
+#' accidental codec regressions before uploading to R2.
+#'
+#' @param path Character path to a Parquet file on disk.
+#' @return Invisible `TRUE` when every column chunk is `SNAPPY` or `UNCOMPRESSED`.
+#' @keywords internal
+#' @noRd
+.assert_snappy_parquet <- function(path) {
+  if (!file.exists(path)) {
+    cli::cli_abort("Browser R2 parquet guard: file does not exist: {.path {path}}")
+  }
+  codecs <- .read_parquet_codecs(path)
+  if (length(codecs) == 0L) {
+    cli::cli_abort("Browser R2 parquet guard: no row-group column chunks found in {.file {basename(path)}}")
+  }
+  bad_idx <- which(!codecs %in% c("SNAPPY", "UNCOMPRESSED"))
+  if (length(bad_idx) > 0L) {
+    bad <- sprintf("chunk%d=%s", bad_idx, codecs[bad_idx])
+    cli::cli_abort(c(
+      "Browser R2 parquet guard: {.file {basename(path)}} contains non-SNAPPY column chunk(s).",
+      "x" = "Offending chunks: {paste(utils::head(bad, 8L), collapse = ', ')}",
+      "i" = "Browser readers require SNAPPY or UNCOMPRESSED compression."
+    ))
+  }
+  invisible(TRUE)
+}
+
+#' Write a browser-safe R2 Parquet file with SNAPPY codec guard
+#'
+#' Strips Arrow R metadata footer (keeps browser payloads small), writes with
+#' `compression = "snappy"`, verifies every row-group column chunk via
+#' `.assert_snappy_parquet()`, and releases Arrow's C++ memory pool.
+#'
+#' @param df A data.frame to write.
+#' @param path Output `.parquet` path.
+#' @return Invisible `path`.
+#' @keywords internal
+#' @noRd
+.write_browser_parquet <- function(df, path) {
+  on.exit(
+    tryCatch(arrow::default_memory_pool()$ReleaseUnused(), error = function(e) NULL),
+    add = TRUE
+  )
+  tab <- arrow::arrow_table(as.data.frame(df))
+  tab$metadata$r <- NULL
+  arrow::write_parquet(tab, path, compression = "snappy")
+  rm(tab)
+  .assert_snappy_parquet(path)
+  invisible(path)
+}
+
 #' Save a Data Frame to a GitHub Release via Piggyback
 #'
 #' @description This function is intended for internal use and may be unexported in a future release.

@@ -201,7 +201,24 @@ STAT_PRED_ONFIELD_PLAYERS <- 18.0
     wx_wind_sc <- pmax(raw_w - 12, 0) / 10
   }
 
-  list(log_wx_precip = log_wx_precip, wx_wind_sc = wx_wind_sc)
+  if ("wx_humid" %in% names(dt)) {
+    wx_humid <- .safe_num_col(dt, "wx_humid", 0)
+  } else {
+    raw_h <- if ("fc_humidity" %in% names(dt)) {
+      .safe_num_col(dt, "fc_humidity", 70)
+    } else if ("humidity_avg" %in% names(dt)) {
+      .safe_num_col(dt, "humidity_avg", 70)
+    } else if ("humidity" %in% names(dt)) {
+      .safe_num_col(dt, "humidity", 70)
+    } else {
+      rep(70, n)
+    }
+    raw_h[is_roof == 1L] <- 50
+    wx_humid <- (pmin(pmax(raw_h, 0), 100) - 70) / 10
+  }
+
+  list(log_wx_precip = log_wx_precip, wx_wind_sc = wx_wind_sc,
+       wx_humid = wx_humid, is_roof = as.numeric(is_roof))
 }
 
 # Internal helper: per-stat Phase 2 Tune-validated feature sets (shared & pooled-only weather)
@@ -233,8 +250,12 @@ STAT_PRED_ONFIELD_PLAYERS <- 18.0
 }
 
 .phase2_pooled_weather_terms_for_stat <- function(stat) {
-  if (stat %in% c("marks", "tackles", "goals", "behinds")) {
-    c("log_wx_precip", "wx_wind_sc")
+  if (stat %in% c("goals", "behinds")) {
+    # Strict OOS Tune <=2023 -> Holdout 2024-2026: +Hum+Roof (p<0.0001) + pooled pred_total (BF p=0.011)
+    c("log_wx_precip", "wx_wind_sc", "wx_humid", "is_roof", "pred_total")
+  } else if (stat %in% c("marks", "tackles")) {
+    # Strict OOS Tune <=2023 -> Holdout 2024-2026: +Hum+Roof over Rain+Wind (Marks p=0.008, Tackles p=0.002)
+    c("log_wx_precip", "wx_wind_sc", "wx_humid", "is_roof")
   } else if (stat %in% c("disposals", "kicks", "clearances", "inside50s")) {
     c("log_wx_precip")
   } else {
@@ -1039,6 +1060,14 @@ predict_expected_tog <- function(tog_model,
   }
   log_pred_score <- .safe_num_col(dt, "log_pred_score", 0)
 
+  pred_total <- if ("pred_total" %in% names(dt)) {
+    (.safe_num_col(dt, "pred_total", 165) - 165) / 20
+  } else if ("mkt_total" %in% names(dt)) {
+    (.safe_num_col(dt, "mkt_total", 165) - 165) / 20
+  } else {
+    rep(0, n)
+  }
+
   # Recent form log ratio (strictly causal last-5 vs rating)
   gb <- if ("games_before" %in% names(dt)) as.integer(.safe_num_col(dt, "games_before", 5)) else rep(5L, n)
   l5_col <- paste0(stat, "_last5")
@@ -1123,9 +1152,12 @@ predict_expected_tog <- function(tog_model,
     is_top_ruck  = .safe_num_col(dt, "is_top_ruck", 0),
     rk_sh_named  = .safe_num_col(dt, "rk_sh_named", 0),
     solo_ruck    = .safe_num_col(dt, "solo_ruck", 0),
-    # Roof-adjusted causal weather (used in pooled fit_all ONLY)
+    # Roof-adjusted causal weather & pooled total anchor (used in pooled fit_all ONLY)
     log_wx_precip = wx$log_wx_precip,
-    wx_wind_sc    = wx$wx_wind_sc
+    wx_wind_sc    = wx$wx_wind_sc,
+    wx_humid      = wx$wx_humid,
+    is_roof       = wx$is_roof,
+    pred_total    = pred_total
   )
   out
 }
@@ -1146,9 +1178,36 @@ predict_expected_tog <- function(tog_model,
   }
   th_nb <- exp(stats::optimize(nll_nb, interval = c(log(0.2), log(500)))$minimum)
 
+  # Optional ZINB dispersion fit for zero-heavy stats (strict OOS Tune <=2023 -> Holdout 2024-2026:
+  # beats 2-part TOG-exit NB on goals by -0.00043 NLL, match-clustered p=0.0020).
+  zinb_fit <- NULL
+  if (mean(y_ok == 0L) >= 0.05 && length(y_ok) >= 100L) {
+    lmu_z <- log1p(m_ok)
+    sb_z <- if (!is.null(is_sub)) as.numeric(as.logical(is_sub[ok])) else rep(0, length(y_ok))
+    y0_z <- (y_ok == 0L)
+    nll_zinb <- function(par) {
+      th <- exp(pmin(log(500), pmax(log(0.15), par[1])))
+      pi0 <- stats::plogis(pmin(10, pmax(-10, par[2] + par[3] * lmu_z + par[4] * sb_z)))
+      dn <- stats::dnbinom(y_ok, size = th, mu = m_ok)
+      pr <- ifelse(y0_z, pi0 + (1 - pi0) * dn, (1 - pi0) * dn)
+      -mean(log(pmax(pr, 1e-300))) + 1e-4 * sum(par[2:4]^2)
+    }
+    opt_z <- tryCatch(stats::optim(c(log(min(max(th_nb, 0.5), 100)), -3.5, -0.5, 0.5), nll_zinb, method = "BFGS"),
+                      error = function(e) NULL)
+    if (!is.null(opt_z) && all(is.finite(opt_z$par))) {
+      zinb_fit <- list(
+        theta = exp(pmin(log(500), pmax(log(0.15), opt_z$par[1]))),
+        b0 = opt_z$par[2],
+        b1 = opt_z$par[3],
+        b2 = opt_z$par[4]
+      )
+    }
+  }
+
   if (is.null(p_exit) || is.null(mu_ok) || is.null(mu_exit)) {
     return(list(theta_nb = th_nb, theta_ok = th_nb,
-                theta_sub = min(th_nb, 4.0), theta_exit = min(th_nb, 2.0)))
+                theta_sub = min(th_nb, 4.0), theta_exit = min(th_nb, 2.0),
+                zinb = zinb_fit))
   }
 
   pex <- pmin(pmax(p_exit[ok], 0), 0.50)
@@ -1187,7 +1246,8 @@ predict_expected_tog <- function(tog_model,
     theta_nb = th_nb,
     theta_ok = th_ok,
     theta_sub = th_sub,
-    theta_exit = min(th_ok, 2.0)
+    theta_exit = min(th_ok, 2.0),
+    zinb = zinb_fit
   )
 }
 
@@ -1678,7 +1738,7 @@ predict_stat_probabilities <- function(forecasts,
                                        stat,
                                        thresholds,
                                        projection_model = NULL,
-                                       method = c("tog_nb_mixture", "nb", "poisson"),
+                                       method = c("tog_nb_mixture", "nb", "zinb", "poisson"),
                                        dispersion = NULL) {
   method <- match.arg(method)
   if (!is.data.frame(forecasts) || nrow(forecasts) == 0L) {
@@ -1733,6 +1793,15 @@ predict_stat_probabilities <- function(forecasts,
     } else if (method == "nb") {
       th <- par$theta_nb %||% par$theta_ok
       pr <- ifelse(mu <= 0, 0, stats::pnbinom(k - 1L, size = th, mu = pmax(mu, 1e-9), lower.tail = FALSE))
+    } else if (method == "zinb") {
+      zf <- par$zinb
+      if (!is.null(zf) && is.list(zf)) {
+        pi0 <- stats::plogis(pmin(10, pmax(-10, zf$b0 + zf$b1 * log1p(pmax(mu, 1e-4)) + zf$b2 * as.numeric(is_sub))))
+        pr <- ifelse(mu <= 0, 0, (1 - pi0) * stats::pnbinom(k - 1L, size = zf$theta, mu = pmax(mu, 1e-9), lower.tail = FALSE))
+      } else {
+        th <- par$theta_nb %||% par$theta_ok
+        pr <- ifelse(mu <= 0, 0, stats::pnbinom(k - 1L, size = th, mu = pmax(mu, 1e-9), lower.tail = FALSE))
+      }
     } else {
       ratio <- pmin(pmax(mu_ex / mu_ok, 0.15), 0.70)
       mu1 <- mu / pmax((1 - p_exit) + p_exit * ratio, 0.10)

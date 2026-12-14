@@ -266,20 +266,10 @@ calculate_epr_stats <- function(player_game_data = NULL, match_ref, date_val, de
     player_game_data <- load_player_game_data(TRUE)
   }
 
-  # Subset to relevant matches — avoid full copy if already a keyed data.table
-  if (data.table::is.data.table(player_game_data) &&
-      identical(data.table::key(player_game_data), "match_id")) {
-    # Binary search on existing key, no copy of full dataset
-    dt <- player_game_data[match_id <= match_ref]
-  } else {
-    dt <- data.table::as.data.table(player_game_data)
-    data.table::setkey(dt, match_id)
-    dt <- dt[match_id <= match_ref]
-  }
-
   # Use _oadj (opponent-adjusted) columns when available, fall back to _adj
+  avail_names <- names(player_game_data)
   has_oadj <- all(c("epv_recv_oadj", "epv_disp_oadj",
-                     "epv_spoil_oadj", "epv_hitout_oadj") %in% names(dt))
+                     "epv_spoil_oadj", "epv_hitout_oadj") %in% avail_names)
   if (has_oadj) {
     epv_recv_col <- "epv_recv_oadj"
     epv_disp_col <- "epv_disp_oadj"
@@ -292,7 +282,42 @@ calculate_epr_stats <- function(player_game_data = NULL, match_ref, date_val, de
     epv_hitout_col <- "epv_hitout_adj"
   }
 
-  dt[, days_diff := as.numeric(as.Date(date_val) - as.Date(utc_start_time))]
+  # Zero-copy row filter + column projection (avoids deep-copying & sorting wide player_game_data)
+  keep_row <- player_game_data[["match_id"]] <= match_ref
+  keep_row[is.na(keep_row)] <- FALSE
+  idx_k <- which(keep_row)
+
+  has_pname <- "player_name" %in% avail_names
+  dt <- data.table::data.table(
+    player_id = player_game_data[["player_id"]][idx_k],
+    player_name = if (has_pname) {
+      player_game_data[["player_name"]][idx_k]
+    } else {
+      paste(player_game_data[["player_given_name"]][idx_k],
+            player_game_data[["player_surname"]][idx_k])
+    },
+    utc_start_time = player_game_data[["utc_start_time"]][idx_k],
+    time_on_ground_percentage = player_game_data[["time_on_ground_percentage"]][idx_k],
+    position_group = player_game_data[["position_group"]][idx_k],
+    .epv_recv = player_game_data[[epv_recv_col]][idx_k],
+    .epv_disp = player_game_data[[epv_disp_col]][idx_k],
+    .epv_spoil = player_game_data[[epv_spoil_col]][idx_k],
+    .epv_hitout = player_game_data[[epv_hitout_col]][idx_k]
+  )
+
+  # Parse match dates on unique timestamps (~1,200 matches instead of 60k+ player rows)
+  ref_d <- as.Date(date_val)
+  ut <- dt$utc_start_time
+  if (inherits(ut, "Date")) {
+    d_vec <- ut
+  } else if (inherits(ut, "POSIXt")) {
+    d_vec <- as.Date(ut)
+  } else {
+    u_ut <- unique(ut)
+    d_map <- as.Date(u_ut)
+    d_vec <- d_map[match(ut, u_ut)]
+  }
+  dt[, days_diff := as.numeric(ref_d - d_vec)]
   n_future <- sum(dt$days_diff < 0, na.rm = TRUE)
   if (n_future > 0) {
     cli::cli_warn("Filtering {n_future} row{?s} with future dates (days_diff < 0)")
@@ -315,20 +340,14 @@ calculate_epr_stats <- function(player_game_data = NULL, match_ref, date_val, de
     wt_recv   = exp(-days_eff / decay_recv),
     wt_disp   = exp(-days_eff / decay_disp),
     wt_spoil  = exp(-days_eff / decay_spoil),
-    wt_hitout = exp(-days_eff / decay_hitout)
+    wt_hitout = exp(-days_eff / decay_hitout),
+    tog_safe  = .tog_weight(time_on_ground_percentage)
   )]
 
-  # Handle player_name: use existing if present, otherwise construct from given + surname
-  if (!"player_name" %in% names(dt)) {
-    dt[, player_name := paste(player_given_name, player_surname)]
-  }
+  # Pre-sort by (player_id, utc_start_time) once so last(position_group) is O(1)
+  # without per-player R-level order(utc_start_time) inside by = player_id
+  data.table::setorder(dt, player_id, utc_start_time, na.last = TRUE)
 
-  # Aggregate by player_id using data.table syntax
-  # EPV columns are per-80-min position-adjusted (and optionally opponent-adjusted)
-  # rates. We convert back to game totals (* tog) so the shrinkage denominator
-  # is in weighted minutes (wt * tog), not weighted games. This ensures low-TOG
-  # games (noisier rates) contribute proportionally less to the posterior.
-  dt[, tog_safe := .tog_weight(time_on_ground_percentage)]
   result <- dt[, .(
     player_name = max(player_name),
     gms = .N,
@@ -336,15 +355,13 @@ calculate_epr_stats <- function(player_game_data = NULL, match_ref, date_val, de
     wt_gms_disp   = sum(wt_disp * tog_safe, na.rm = TRUE),
     wt_gms_spoil  = sum(wt_spoil * tog_safe, na.rm = TRUE),
     wt_gms_hitout = sum(wt_hitout * tog_safe, na.rm = TRUE),
-    # Numerator and denominator must cover the SAME rows: a game with NA TOG
-    # used to add its weight to wt_gms_raw but 0 to tog_sum, dragging wt_tog low.
     tog_sum    = sum(time_on_ground_percentage * wt_recv, na.rm = TRUE),
     wt_gms_raw = sum(wt_recv[!is.na(time_on_ground_percentage)]),
-    recv_sum   = sum(get(epv_recv_col) * tog_safe * wt_recv, na.rm = TRUE),
-    disp_sum   = sum(get(epv_disp_col) * tog_safe * wt_disp, na.rm = TRUE),
-    spoil_sum  = sum(get(epv_spoil_col) * tog_safe * wt_spoil, na.rm = TRUE),
-    hitout_sum = sum(get(epv_hitout_col) * tog_safe * wt_hitout, na.rm = TRUE),
-    posn = data.table::last(position_group[order(utc_start_time)])
+    recv_sum   = sum(.epv_recv * tog_safe * wt_recv, na.rm = TRUE),
+    disp_sum   = sum(.epv_disp * tog_safe * wt_disp, na.rm = TRUE),
+    spoil_sum  = sum(.epv_spoil * tog_safe * wt_spoil, na.rm = TRUE),
+    hitout_sum = sum(.epv_hitout * tog_safe * wt_hitout, na.rm = TRUE),
+    posn = position_group[.N]
   ), by = player_id]
 
   # Derive per-component EPR with TOG-weighted games

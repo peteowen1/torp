@@ -349,3 +349,58 @@ test_that("predict_stat_probabilities improves OOS Log-Loss over naive Poisson o
   expect_lt(ll(y15, pr_mix$prob_disposals_ge_15), ll(y15, pr_pois$prob_disposals_ge_15))
   expect_lt(ll(y25, pr_mix$prob_disposals_ge_25), ll(y25, pr_pois$prob_disposals_ge_25))
 })
+
+test_that("fit_stat_projection_model supports roof-shielded humidity, pooled pred_total on goals, and ZINB probabilities", {
+  set.seed(20261215)
+  n <- 1200L
+  is_roof <- rep(c(0L, 0L, 1L), length.out = n)
+  fc_hum <- ifelse(is_roof == 1L, 90, runif(n, 45, 95))
+  fc_precip <- ifelse(is_roof == 1L, 5, rgamma(n, 0.5, 0.5))
+  pred_tot <- rnorm(n, 165, 14)
+  r_goals <- rgamma(n, 2, 2.5)
+  # True DGP: goals increase with pred_total and drop with outdoor humidity; zero-inflated (25% structural zeros)
+  eff_hum <- ifelse(is_roof == 1L, -2.0, (fc_hum - 70) / 10)
+  mu_true <- pmax(r_goals * 0.8 * exp(0.15 * (pred_tot - 165) / 20 - 0.06 * eff_hum), 0.05)
+  is_zero <- rbinom(n, 1, 0.25) == 1L
+  goals <- ifelse(is_zero, 0L, rnbinom(n, size = 4, mu = mu_true))
+
+  dt <- data.table::data.table(
+    match_id = sprintf("M%03d", rep(1:120, each = 10)),
+    match_date = as.Date("2024-03-01") + rep(0:119, each = 10) * 3L,
+    player_id = sprintf("P%03d", rep(1:40, length.out = n)),
+    team = rep(c("A", "B"), length.out = n),
+    pos_group = rep("MEDIUM_FORWARD", n),
+    lineup_position = rep(c("FF", "CHF", "HFFL", "SUB"), length.out = n),
+    venue_name = ifelse(is_roof == 1L, "Marvel Stadium", "MCG"),
+    is_roof = is_roof,
+    fc_precip = fc_precip,
+    fc_wind = 15,
+    fc_humidity = fc_hum,
+    pred_total = pred_tot,
+    cond_tog_rating = 0.80,
+    tog = 0.80,
+    disposals_rating = 15,
+    goals_rating = r_goals,
+    goals = goals
+  )
+
+  # Verify roof-shielded humidity extraction
+  wx <- torp:::.extract_causal_weather(dt)
+  expect_equal(wx$wx_humid[is_roof == 1L], rep(-2.0, sum(is_roof == 1L)))
+  expect_equal(wx$is_roof, as.numeric(is_roof))
+
+  mod <- fit_stat_projection_model(
+    dt, stats = "goals", train_cutoff = as.Date("2024-10-01"),
+    fit_tog = FALSE, fit_dispersion = TRUE
+  )
+  expect_true(!is.null(mod$dispersion$goals$zinb))
+  expect_true("pred_total" %in% mod$stat_fits$goals$active_po)
+  expect_true("wx_humid" %in% mod$stat_fits$goals$active_po)
+
+  te <- dt[match_date >= as.Date("2024-10-01")]
+  fc <- forecast_player_stats(te, stats = "goals", projection_model = mod, normalize_team_tog = FALSE)
+  pr_zinb <- predict_stat_probabilities(fc, "goals", c(1, 2, 3), projection_model = mod, method = "zinb")
+  expect_true(all(pr_zinb$prob_goals_ge_1 >= pr_zinb$prob_goals_ge_2 - 1e-12))
+  expect_true(all(pr_zinb$prob_goals_ge_2 >= pr_zinb$prob_goals_ge_3 - 1e-12))
+  expect_true(all(pr_zinb$prob_goals_ge_1 >= 0 & pr_zinb$prob_goals_ge_1 <= 1))
+})
