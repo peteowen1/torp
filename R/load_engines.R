@@ -34,9 +34,11 @@ load_from_url <- function(url, ..., seasons = TRUE, rounds = TRUE, use_disk_cach
   }
 
   if (length(url) == 1) {
-    out <- parquet_from_url_cached(url, use_cache = use_cache, max_age_days = max_age, columns = read_cols)
+    out <- parquet_from_url_cached(url, use_cache = use_cache, max_age_days = max_age,
+                                   columns = read_cols, seasons = seasons, rounds = rounds)
   } else {
-    out <- parquet_from_urls_parallel(url, use_cache = use_cache, max_age_days = max_age, columns = read_cols)
+    out <- parquet_from_urls_parallel(url, use_cache = use_cache, max_age_days = max_age,
+                                      columns = read_cols, seasons = seasons, rounds = rounds)
   }
 
   if (abort_on_transient && nrow(out) == 0 && identical(attr(out, "skip_reason"), "transient")) {
@@ -106,23 +108,92 @@ load_from_url <- function(url, ..., seasons = TRUE, rounds = TRUE, use_disk_cach
   dt[, ..cols_present]
 }
 
+#' Read one or more local parquet files with Arrow C++ column & predicate pushdown
+#'
+#' Pushes `seasons`, `rounds`, and `columns` into `arrow::open_dataset()` so
+#' filtered rows (e.g. a single round out of multi-season `_all.parquet` files)
+#' are never materialized in R, and releases Arrow's C++ memory pool on exit.
+#'
+#' @param paths Character vector of existing local parquet paths.
+#' @param columns Optional character vector of column names to select.
+#' @param seasons Numeric season filter or `TRUE` (no filter).
+#' @param rounds Numeric round filter or `TRUE` (no filter).
+#' @return A `data.table`, or `NULL` if Arrow dataset read fails (caller falls back).
+#' @keywords internal
+#' @noRd
+.read_local_parquets_arrow <- function(paths, columns = NULL, seasons = TRUE, rounds = TRUE) {
+  on.exit(
+    tryCatch(arrow::default_memory_pool()$ReleaseUnused(), error = function(e) NULL),
+    add = TRUE
+  )
+  .is_num_field <- function(schema, col) {
+    fld <- tryCatch(schema$GetFieldByName(col), error = function(e) NULL)
+    if (is.null(fld)) return(FALSE)
+    grepl("^(int|uint|float|double|halffloat|decimal)", tolower(fld$type$ToString()))
+  }
+
+  tryCatch({
+    ds <- arrow::open_dataset(paths, format = "parquet", unify_schemas = TRUE)
+    schema <- ds$schema
+    schema_cols <- schema$names
+    q <- ds
+
+    # Push season filter into Arrow C++ when column is numeric
+    if (!isTRUE(seasons) && is.numeric(seasons) &&
+        "season" %in% schema_cols && .is_num_field(schema, "season")) {
+      s_vals <- as.numeric(seasons)
+      q <- dplyr::filter(q, .data$season %in% !!s_vals)
+    }
+
+    # Push round filter into Arrow C++ when a single unambiguous numeric round column exists
+    if (!isTRUE(rounds) && is.numeric(rounds) && !setequal(rounds, AFL_ALL_ROUNDS)) {
+      r_cols <- intersect(c("round", "round_number", "week"), schema_cols)
+      if (length(r_cols) == 1L && .is_num_field(schema, r_cols)) {
+        r_vals <- as.numeric(rounds)
+        r_col <- r_cols[[1L]]
+        q <- dplyr::filter(q, .data[[r_col]] %in% !!r_vals)
+      }
+    }
+
+    if (!is.null(columns)) {
+      q <- dplyr::select(q, dplyr::any_of(columns))
+    }
+
+    out <- dplyr::collect(q)
+    rm(q, ds)
+    data.table::setDT(out)
+    out
+  }, error = function(e) {
+    cli::cli_warn("Batch read of {length(paths)} local file{?s} failed, falling back to sequential: {conditionMessage(e)}")
+    NULL
+  })
+}
+
 #' Download multiple parquet files in parallel using curl
 #'
 #' Always checks local `torpdata/data/` first for each URL (with smart
 #' staleness), then optionally checks disk cache, then downloads missing
 #' files in parallel. Local files are batch-read via `arrow::open_dataset()`
-#' for speed. Downloaded data is auto-saved to local storage.
+#' with C++ predicate/column pushdown for speed and low memory usage.
+#' Downloaded data is auto-saved to local storage.
 #'
 #' @param urls Character vector of URLs
 #' @param use_cache Logical. If TRUE, also check/write the `~/.torp/cache/` disk cache.
 #' @param max_age_days Maximum disk cache age in days.
 #' @param columns Optional character vector of column names to select.
+#' @param seasons Optional numeric season filter pushed to Arrow C++ (or `TRUE`).
+#' @param rounds Optional numeric round filter pushed to Arrow C++ (or `TRUE`).
 #'
 #' @return A data.table with all files combined
 #' @keywords internal
 #' @importFrom curl multi_download
 #' @importFrom data.table rbindlist setDT
-parquet_from_urls_parallel <- function(urls, use_cache = FALSE, max_age_days = DISK_CACHE_DEFAULT_AGE_DAYS, columns = NULL) {
+parquet_from_urls_parallel <- function(urls, use_cache = FALSE, max_age_days = DISK_CACHE_DEFAULT_AGE_DAYS,
+                                       columns = NULL, seasons = TRUE, rounds = TRUE) {
+  on.exit(
+    tryCatch(arrow::default_memory_pool()$ReleaseUnused(), error = function(e) NULL),
+    add = TRUE
+  )
   n <- length(urls)
 
   # --- Phase 1: Resolve each URL to a local file path or mark for download ---
@@ -169,19 +240,9 @@ parquet_from_urls_parallel <- function(urls, use_cache = FALSE, max_age_days = D
   local_dt <- data.table::data.table()
 
   if (length(valid_paths) > 0) {
-    local_dt <- tryCatch({
-      ds <- arrow::open_dataset(valid_paths, format = "parquet", unify_schemas = TRUE)
-      if (!is.null(columns)) {
-        ds <- dplyr::select(ds, dplyr::any_of(columns))
-      }
-      out <- dplyr::collect(ds)
-      rm(ds)
-      data.table::setDT(out)
-      out
-    }, error = function(e) {
-      cli::cli_warn("Batch read of {length(valid_paths)} local file{?s} failed, falling back to sequential: {conditionMessage(e)}")
-      NULL
-    })
+    local_dt <- .read_local_parquets_arrow(
+      valid_paths, columns = columns, seasons = seasons, rounds = rounds
+    )
 
     # Sequential fallback (outside tryCatch to avoid nested error handler issues with Arrow)
     if (is.null(local_dt)) {
@@ -336,7 +397,12 @@ parquet_from_urls_parallel <- function(urls, use_cache = FALSE, max_age_days = D
 #' @keywords internal
 #' @importFrom cli cli_warn cli_abort
 #' @importFrom data.table data.table setDT
-parquet_from_url_cached <- function(url, use_cache = TRUE, max_age_days = DISK_CACHE_DEFAULT_AGE_DAYS, columns = NULL) {
+parquet_from_url_cached <- function(url, use_cache = TRUE, max_age_days = DISK_CACHE_DEFAULT_AGE_DAYS,
+                                    columns = NULL, seasons = TRUE, rounds = TRUE) {
+  on.exit(
+    tryCatch(arrow::default_memory_pool()$ReleaseUnused(), error = function(e) NULL),
+    add = TRUE
+  )
   # 0. Negative cache — skip known-bad URLs
   if (is_download_skippable(url)) {
     cli::cli_warn(c(
@@ -346,9 +412,17 @@ parquet_from_url_cached <- function(url, use_cache = TRUE, max_age_days = DISK_C
     return(data.table::data.table())
   }
 
+  push_pred <- (!isTRUE(seasons) && is.numeric(seasons)) ||
+    (!isTRUE(rounds) && is.numeric(rounds) && !setequal(rounds, AFL_ALL_ROUNDS))
+
   # 1. ALWAYS check local torpdata/data/ first (smart staleness per URL)
   local_max_age <- local_max_age_for_url(url)
   if (is_locally_stored(url, local_max_age)) {
+    lp <- get_local_path(url)
+    if (push_pred && !is.null(lp) && file.exists(lp)) {
+      local_data <- .read_local_parquets_arrow(lp, columns = columns, seasons = seasons, rounds = rounds)
+      if (!is.null(local_data)) return(local_data)
+    }
     local_data <- read_local_parquet(url, columns = columns)
     if (!is.null(local_data)) {
       data.table::setDT(local_data)
@@ -358,6 +432,11 @@ parquet_from_url_cached <- function(url, use_cache = TRUE, max_age_days = DISK_C
 
   # 2. Check disk cache (opt-in)
   if (use_cache && is_disk_cached(url, max_age_days)) {
+    cp <- get_disk_cache_path(url)
+    if (push_pred && !is.null(cp) && file.exists(cp)) {
+      cached_data <- .read_local_parquets_arrow(cp, columns = columns, seasons = seasons, rounds = rounds)
+      if (!is.null(cached_data)) return(cached_data)
+    }
     cached_data <- read_disk_cache(url, columns = columns)
     if (!is.null(cached_data)) {
       data.table::setDT(cached_data)

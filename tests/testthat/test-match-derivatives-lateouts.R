@@ -77,3 +77,25 @@ test_that("predict_afl_total_points shields Marvel Stadium from rain/wind and su
   expect_gt(res$pred_total[3], res$pred_total[2] + 20.0)
   expect_equal(res$p_over_total + res$p_under_total, c(1, 1, 1), tolerance = 1e-12)
 })
+
+test_that("predict_afl_total_points full roof-shielded weather responds to humidity and temperature", {
+  # Dry mild outdoor vs humid/cold outdoor vs Marvel Stadium (shielded to 50% / 20C)
+  res <- predict_afl_total_points(
+    team_exp_xtot = c(170, 170, 170),
+    venue_par = c(168, 168, 168),
+    venue = c("MCG", "MCG", "Marvel Stadium"),
+    precip_mm = c(0, 6, 6),
+    wind_kmh = c(10, 26, 26),
+    humidity_pct = c(55, 90, 90),
+    temp_c = c(18, 10, 10),
+    total_line = 165.5
+  )
+  expect_equal(res$is_roof, c(0L, 0L, 1L))
+  expect_equal(res$eff_precip_mm, c(0, 6, 0))
+  expect_equal(res$eff_wind_kmh, c(10, 26, 0))
+  # Humid cold wet windy outdoor suppresses total strongly vs dry mild MCG
+  expect_lt(res$pred_total[2], res$pred_total[1] - 25.0)
+  # Marvel closed roof shields rain, wind, humidity, and cold (>20 pts above storm MCG)
+  expect_gt(res$pred_total[3], res$pred_total[2] + 20.0)
+  expect_equal(res$p_over_total + res$p_under_total, c(1, 1, 1), tolerance = 1e-12)
+})

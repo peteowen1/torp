@@ -163,6 +163,15 @@ price_afl_derivatives <- function(pred_margin,
 #' @param wind_kmh Expected wind speed in km/h (default `12.0`).
 #' @param total_line Optional Over/Under line to price (default `165.5`).
 #' @param total_sd Predictive residual SD (default `28.6`).
+#' @param humidity_pct Optional expected match-window relative humidity in `%`
+#'   (default `NULL`). When supplied (or when `temp_c` is supplied), activates
+#'   the OOS-validated full roof-shielded weather specification (Tune `<= 2023`,
+#'   Holdout `2024-2026` `n = 650`: cuts 1-day forecast RMSE `-0.592` pts,
+#'   `p = 0.0120`; observed `-0.670` pts, `p = 0.0020`). Marvel/Docklands
+#'   indoor venues automatically shield humidity to `50%` and temperature to
+#'   `20C`.
+#' @param temp_c Optional expected match-window temperature in degrees C
+#'   (default `NULL`, neutral `18.0` when only `humidity_pct` is supplied).
 #' @return A `data.frame` with `pred_total`, `is_roof`, `eff_precip_mm`,
 #'   `eff_wind_kmh`, `p_over_total`, and `p_under_total`.
 #' @export
@@ -172,9 +181,14 @@ predict_afl_total_points <- function(team_exp_xtot = 165.0,
                                      precip_mm = 0.0,
                                      wind_kmh = 12.0,
                                      total_line = 165.5,
-                                     total_sd = 28.6) {
+                                     total_sd = 28.6,
+                                     humidity_pct = NULL,
+                                     temp_c = NULL) {
+  use_full_wx <- !is.null(humidity_pct) || !is.null(temp_c)
   n <- max(length(team_exp_xtot), length(venue_par), length(venue),
-           length(precip_mm), length(wind_kmh), length(total_line))
+           length(precip_mm), length(wind_kmh), length(total_line),
+           if (!is.null(humidity_pct)) length(humidity_pct) else 1L,
+           if (!is.null(temp_c)) length(temp_c) else 1L)
   rep_n <- function(v, def = 0.0) {
     x <- rep_len(as.numeric(v), n)
     ifelse(is.finite(x), x, def)
@@ -188,12 +202,29 @@ predict_afl_total_points <- function(team_exp_xtot = 165.0,
   tl <- rep_n(total_line, 165.5)
   tsd <- pmax(1.0, rep_n(total_sd, 28.6))
 
-  # Empirical coefficients calibrated strictly on <=2025 AFL seasons (2027 frozen)
-  pt <- pmax(
-    80.0,
-    19.94 + 0.8824 * tx + 0.0413 * vp - 1.205 * is_roof -
-      9.279 * log1p(pr) - 0.3185 * wd
-  )
+  if (use_full_wx) {
+    hu_raw <- if (!is.null(humidity_pct)) rep_n(humidity_pct, 70.0) else rep(70.0, n)
+    tp_raw <- if (!is.null(temp_c)) rep_n(temp_c, 18.0) else rep(18.0, n)
+    hu <- ifelse(is_roof == 1L, 50.0, pmin(100.0, pmax(0.0, hu_raw)))
+    tp <- ifelse(is_roof == 1L, 20.0, tp_raw)
+    eff_humid <- (hu - 70.0) / 10.0
+    temp_dev  <- abs(tp - 18.0) / 10.0
+    # Strict zero-leakage Tune <= 2023 full roof-shielded weather coefficients
+    # (Holdout 2024-2026 n=650: 1d forecast RMSE 29.015 -> 28.423, p=0.0120)
+    pt <- pmax(
+      80.0,
+      71.3854 + 0.9173 * tx - 0.2571 * vp - 13.1575 * is_roof -
+        0.7491 * log1p(pr) - 0.6950 * wd - 2.6957 * eff_humid -
+        11.5244 * temp_dev
+    )
+  } else {
+    # Legacy rain+wind coefficients calibrated strictly on <=2025 AFL seasons
+    pt <- pmax(
+      80.0,
+      19.94 + 0.8824 * tx + 0.0413 * vp - 1.205 * is_roof -
+        9.279 * log1p(pr) - 0.3185 * wd
+    )
+  }
   p_ov <- 1.0 - stats::pnorm((tl - pt) / tsd)
 
   data.frame(

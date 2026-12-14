@@ -115,9 +115,9 @@ add_team_id_mdl_dt <- function(dt) {
   dt[, is_goal_row := data.table::fifelse(description == "Goal", 1L, 0L)]
   dt[, tot_goals := cumsum(is_goal_row), by = .(match_id, period)]
 
-  # Fill NAs in team_id_mdl (character column - use nafill_char)
-  dt[, team_id_mdl := nafill_char(team_id_mdl, type = "nocb"), by = .(match_id, period, tot_goals)]
-  dt[, team_id_mdl := nafill_char(team_id_mdl, type = "locf"), by = .(match_id, period, tot_goals)]
+  # Fill NAs in team_id_mdl using C-level data.table::nafill() on integer codes
+  # (avoids ~40k R-level nafill_char calls across (match_id, period, tot_goals) groups)
+  .nafill_char_by_dt(dt, "team_id_mdl", "team_id_mdl", c("match_id", "period", "tot_goals"), c("nocb", "locf"))
 
   dt[, home := data.table::fifelse(team_id_mdl == home_team_id, 1L, 0L)]
 
@@ -501,13 +501,12 @@ add_quarter_vars_dt <- function(dt) {
     NA_character_
   )]
 
-  # points_team_id calculation
-  dt[, lead_opp_id := data.table::shift(opp_id, n = 1L, type = "lead"), by = .(match_id, period)]
-  dt[, lag_opp_id := data.table::shift(opp_id, n = 1L, type = "lag"), by = .(match_id, period)]
-  dt[, lead_desc := data.table::shift(description, n = 1L, type = "lead"), by = .(match_id, period)]
-  dt[, is_lead_kickin := data.table::fifelse(
-    !is.na(lead_desc) & grepl("Kickin", lead_desc), TRUE, FALSE
-  )]
+  # points_team_id calculation (fused single grouped shift; dead lag_opp_id removed)
+  dt[, `:=`(
+    lead_opp_id = data.table::shift(opp_id, n = 1L, type = "lead"),
+    lead_desc = data.table::shift(description, n = 1L, type = "lead")
+  ), by = .(match_id, period)]
+  dt[, is_lead_kickin := !is.na(lead_desc) & grepl("Kickin", lead_desc, fixed = TRUE)]
 
   dt[, points_team_id := data.table::fcase(
     description == "Goal", team_id,
@@ -522,13 +521,13 @@ add_quarter_vars_dt <- function(dt) {
   )]
 
   # Clean up temp columns
-  dt[, c("lead_opp_id", "lag_opp_id", "lead_desc", "is_lead_kickin") := NULL]
+  dt[, c("lead_opp_id", "lead_desc", "is_lead_kickin") := NULL]
 
   # Fix orphan kick-ins: behinds with wrong final_state in source data
   # A kick-in only happens after a behind, so if no scoring event precedes it,
   # a behind was missed. Assign points to the kick-in team's opponent (the attacker).
   dt[, lag_points_row := data.table::shift(points_row, n = 1L, type = "lag"), by = .(match_id, period)]
-  orphan_idx <- dt[, which(grepl("Kickin", description) & (is.na(lag_points_row) | lag_points_row == 0L))]
+  orphan_idx <- dt[, which(grepl("Kickin", description, fixed = TRUE) & (is.na(lag_points_row) | lag_points_row == 0L))]
   if (length(orphan_idx) > 0L) {
     prev_idx <- orphan_idx - 1L
     # Filter to valid prev indices (not row 0)
@@ -569,18 +568,28 @@ add_quarter_vars_dt <- function(dt) {
     rn_qtr = seq_len(.N)
   ), by = .(match_id, period)]
 
-  # Phase of play and play type
+  # Phase of play: classify on unique description values (~50 strings) instead of
+  # running 12 regex passes across 400k+ rows (bit-exact with original fcase).
+  u_desc <- unique(c(dt$description, dt$lag_desc_tot))
+  u_desc_nn <- u_desc[!is.na(u_desc)]
+  lag_set_shot_vals  <- u_desc_nn[startsWith(u_desc_nn, "Free") | startsWith(u_desc_nn, "OOF") |
+                                  startsWith(u_desc_nn, "Out on") | grepl("ted Mark", u_desc_nn, fixed = TRUE) |
+                                  grepl("Mark On", u_desc_nn, fixed = TRUE)]
+  desc_set_shot_vals <- u_desc_nn[startsWith(u_desc_nn, "Free") | grepl("ted Mark", u_desc_nn, fixed = TRUE) |
+                                  grepl("Mark On", u_desc_nn, fixed = TRUE)]
+  loose_ball_vals    <- u_desc_nn[startsWith(u_desc_nn, "Loose Ball")]
+  knock_on_vals      <- u_desc_nn[startsWith(u_desc_nn, "Contested Knock On")]
+  hard_ball_vals     <- u_desc_nn[grepl("Hard Ball", u_desc_nn, fixed = TRUE)]
+  handball_vals      <- u_desc_nn[grepl("Handball", u_desc_nn, fixed = TRUE)]
+
   dt[, phase_of_play := factor(data.table::fcase(
     throw_in == 1L, "Hard Ball",
-    stringr::str_starts(lag_desc_tot, "Free") | stringr::str_starts(lag_desc_tot, "OOF") |
-      stringr::str_starts(lag_desc_tot, "Out on") | stringr::str_detect(lag_desc_tot, "ted Mark") |
-      stringr::str_detect(lag_desc_tot, "Mark On"), "Set Shot",
-    stringr::str_starts(description, "Free") | stringr::str_detect(description, "ted Mark") |
-      stringr::str_detect(description, "Mark On"), "Set Shot",
-    stringr::str_starts(lag_desc_tot, "Loose Ball") | stringr::str_starts(description, "Loose Ball"), "Loose Ball",
-    stringr::str_starts(description, "Contested Knock On"), "Hard Ball",
-    stringr::str_detect(lag_desc_tot, "Hard Ball") | stringr::str_detect(description, "Hard Ball"), "Hard Ball",
-    stringr::str_detect(lag_desc_tot, "Handball"), "Handball Received",
+    lag_desc_tot %chin% lag_set_shot_vals, "Set Shot",
+    description %chin% desc_set_shot_vals, "Set Shot",
+    lag_desc_tot %chin% loose_ball_vals | description %chin% loose_ball_vals, "Loose Ball",
+    description %chin% knock_on_vals, "Hard Ball",
+    lag_desc_tot %chin% hard_ball_vals | description %chin% hard_ball_vals, "Hard Ball",
+    lag_desc_tot %chin% handball_vals, "Handball Received",
     default = "Hard Ball"
   ))]
 
@@ -591,9 +600,9 @@ add_quarter_vars_dt <- function(dt) {
     default = "Reception"
   ))]
 
-  # pos_points and pos_points_team_id (NOCB fill)
+  # pos_points and pos_points_team_id (C-level NOCB fill)
   dt[, pos_points := data.table::nafill(points_row, type = "nocb"), by = .(match_id, period)]
-  dt[, pos_points_team_id := nafill_char(scoring_team_id, type = "nocb"), by = .(match_id, period)]
+  .nafill_char_by_dt(dt, "scoring_team_id", "pos_points_team_id", c("match_id", "period"), "nocb")
 
   invisible(NULL)
 }
@@ -621,13 +630,14 @@ add_game_vars_dt <- function(dt) {
 
   dt[, points_diff := pos_team_points - opp_team_points]
 
-  # --- Estimated game time (excludes clock stoppages) ---
-  dt[, .play_delta := period_seconds - data.table::shift(period_seconds, 1L, type = "lag"),
-     by = .(match_id, period)]
-  dt[is.na(.play_delta) | .play_delta < 0, .play_delta := 0]
-
-  dt[, .lag_desc := data.table::shift(description, 1L, type = "lag"), by = .(match_id, period)]
-  dt[.lag_desc %chin% CLOCK_STOPPAGE_TRIGGERS | description %chin% CLOCK_RESTART_EVENTS,
+  # --- Estimated game time (excludes clock stoppages; fused grouped shift) ---
+  dt[, `:=`(
+    .play_delta = period_seconds - data.table::shift(period_seconds, 1L, type = "lag"),
+    .lag_desc = data.table::shift(description, 1L, type = "lag")
+  ), by = .(match_id, period)]
+  dt[is.na(.play_delta) | .play_delta < 0 |
+       .lag_desc %chin% CLOCK_STOPPAGE_TRIGGERS |
+       description %chin% CLOCK_RESTART_EVENTS,
      .play_delta := 0]
   dt[.play_delta > CLOCK_DELTA_CAP, .play_delta := CLOCK_DELTA_CAP]
 
@@ -677,20 +687,31 @@ add_score_vars_dt <- function(dt) {
     default = NA_real_
   )]
 
-  # lead_x_tot and lead_y_tot with last value as default
+  # lead_x_tot and lead_y_tot with last value as default (single shift per column + C-level last-row fill)
   dt[, `:=`(
-    lead_x_tot = data.table::fifelse(
-      is.na(data.table::shift(x, n = 1L, type = "lead")),
-      x[.N],
-      data.table::shift(x, n = 1L, type = "lead")
-    ),
-    lead_y_tot = data.table::fifelse(
-      is.na(data.table::shift(y, n = 1L, type = "lead")),
-      y[.N],
-      data.table::shift(y, n = 1L, type = "lead")
-    )
+    lead_x_tot = data.table::shift(x, n = 1L, type = "lead"),
+    lead_y_tot = data.table::shift(y, n = 1L, type = "lead")
   ), by = .(match_id, period, tot_goals)]
+  dt[is.na(lead_x_tot), lead_x_tot := x]
+  dt[is.na(lead_y_tot), lead_y_tot := y]
 
+  invisible(NULL)
+}
+
+# Internal C-level grouped LOCF/NOCB for character columns via integer factor codes
+.nafill_char_by_dt <- function(dt, src_col, dst_col, by_cols, types) {
+  src_vec <- dt[[src_col]]
+  lvls <- unique(src_vec[!is.na(src_vec)])
+  if (length(lvls) == 0L) {
+    data.table::set(dt, j = dst_col, value = rep(NA_character_, nrow(dt)))
+    return(invisible(NULL))
+  }
+  data.table::set(dt, j = ".nfc_code", value = match(src_vec, lvls))
+  for (tp in types) {
+    dt[, .nfc_code := data.table::nafill(.nfc_code, type = tp), by = by_cols]
+  }
+  data.table::set(dt, j = dst_col, value = lvls[dt$.nfc_code])
+  data.table::set(dt, j = ".nfc_code", value = NULL)
   invisible(NULL)
 }
 
