@@ -1,0 +1,2 @@
+timestamp_utc	tag	status	oos_n	log_loss	baseline_ll	delta_ll_vs_baseline	brier	margin_mae	rmse	market_n	market_ll	delta_ll_vs_market	cluster_bootstrap_p_value	gate_pass	runtime_sec	hypothesis
+2026-12-15T05:45:05Z	baseline_v0	BASELINE	430	0.529448	0.529448	0.000000	0.179563	25.9357	32.7006	105	0.508764	0.015223	1.000000	FALSE	13.79	Frozen torp_base_gam_v6 baseline on locked 2025-2026 AFLM holdout
