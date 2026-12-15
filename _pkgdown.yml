@@ -201,6 +201,10 @@ reference:
       - fit_afl_v7_residual_head
       - predict_afl_v7_residual
       - add_afl_sportweather_features
+      - match-huber-ortho
+      - build_afl_huber_ortho_features
+      - fit_afl_huber_ortho_head
+      - predict_afl_huber_ortho_head
       - match-derivatives-lateouts
       - compute_afl_late_out_features
       - price_afl_derivatives

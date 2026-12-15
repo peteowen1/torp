@@ -35,7 +35,7 @@ PREDICTIONS_BLOG_COLS <- c(
 #'   `undefined`.
 #' @param model_version Default character version tag stamped when `preds` lacks
 #'   `model_version` or contains `NA`/blank entries (defaults to
-#'   `AFL_MATCH_MODEL_VERSION`, `"torp_base_gam_v6"`).
+#'   `AFL_MATCH_MODEL_VERSION`, `"torp_huber_ortho_v7"`).
 #' @return Tibble with exactly the columns in `PREDICTIONS_BLOG_COLS`, in
 #'   canonical order. Fails loudly if input is missing any required column.
 #' @export

@@ -589,3 +589,11 @@ utils::globalVariables(c(
   "i.target_pid", "c_target", "t_do", "tackle_pid", "tackle_team",
   ".nl_share", ".nl_team", "i.nl_team"
 ))
+
+# AFL Pseudo-Huber orthogonal residual head (R/match_huber_ortho.R)
+utils::globalVariables(c(
+  ".ortho_row_id", ".home_norm", ".away_norm", ".mdate", ".oof_w",
+  "xmargin", "home_xmargin", "cont4_diff", "rook_diff", "exp_diff",
+  "conv_luck_diff", "ridge_margin", "ridge_fast_diff", "ridge_resid",
+  "epr_psr_diff", "actual_margin", "gam_pred_win_oof"
+))

@@ -490,14 +490,17 @@
   cli::cli_progress_step("Training win probability model")
   gam_df$pred_tot_xscore  <- gam_df$gam_pred_tot_xscore
   gam_df$pred_score_diff  <- team_mdl_df$gam_pred_score_diff[train_mask]
+  m5_formula <- stats::as.formula(paste(
+    "win ~",
+    "s(team_name.x, bs = \"re\") + s(team_name.y, bs = \"re\")",
+    "+ s(team_name_season.x, bs = \"re\") + s(team_name_season.y, bs = \"re\")",
+    "+ ti(pred_tot_xscore, pred_score_diff, bs = c(\"ts\", \"ts\"), k = 4)",
+    "+ s(pred_score_diff, bs = \"ts\", k = 5)",
+    "+ s(log_dist_diff, bs = \"ts\", k = 5) + s(familiarity_diff, bs = \"ts\", k = 5)",
+    "+ s(days_rest_diff_fac, bs = \"re\")"
+  ))
   afl_win_mdl <- mgcv::bam(
-    win ~
-      +s(team_name.x, bs = "re") + s(team_name.y, bs = "re")
-      + s(team_name_season.x, bs = "re") + s(team_name_season.y, bs = "re")
-      + ti(pred_tot_xscore, pred_score_diff, bs = c("ts", "ts"), k = 4)
-      + s(pred_score_diff, bs = "ts", k = 5)
-      + s(log_dist_diff, bs = "ts", k = 5) + s(familiarity_diff, bs = "ts", k = 5)
-      + s(days_rest_diff_fac, bs = "re"),
+    m5_formula,
     data = gam_df, weights = gam_df$weightz,
     family = "binomial", nthreads = nthreads, select = TRUE, discrete = TRUE,
     drop.unused.levels = FALSE,
@@ -514,6 +517,16 @@
 
   team_mdl_df$gam_pred_win <- predict(afl_win_mdl, newdata = team_mdl_df, type = "response")
   team_mdl_df$pred_win     <- team_mdl_df$gam_pred_win
+
+  # Season-grouped OOF win probabilities on training rows so downstream
+  # residual heads (fit_afl_huber_ortho_head) never fit on in-sample
+  # afl_win_mdl probabilities.
+  team_mdl_df$gam_pred_win_oof <- team_mdl_df$gam_pred_win
+  if (length(gam_folds) >= 2L) {
+    team_mdl_df$gam_pred_win_oof[train_mask] <- .oof_predict_gam(
+      m5_formula, gam_df, gam_df$weightz, "binomial", gamma_arg, nthreads, gam_folds
+    )
+  }
 
   # Validation
   if (any(is.na(team_mdl_df$pred_win[!is.na(team_mdl_df$win)]))) {
