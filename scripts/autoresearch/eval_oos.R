@@ -12,6 +12,7 @@
 #   - Cluster Bootstrap  : 4,000 resamples clustered by (season, round_num)
 #   - Acceptance Gate    : leakage_checks_passed AND delta_ll_vs_baseline < 0
 #                          AND cluster_bootstrap_p_value < 0.05
+#                          AND log_loss < best_kept_ll - 1e-9 (running champion)
 #
 # Usage:
 #   Rscript scripts/autoresearch/eval_oos.R
@@ -127,6 +128,26 @@ cluster_bootstrap_p <- function(diff_vec, cluster_id, B = 4000L, seed = 20261215
                 colSums(matrix(cl_dt$k[idx], nrow = G, ncol = B))
   p_val <- min(1.0, 2.0 * min(mean(boot_means <= 0.0), mean(boot_means >= 0.0)))
   list(p_value = p_val, n_clusters = G)
+}
+
+get_best_kept_ll <- function(tsv_file, fallback_ll) {
+  best_ll <- if (is.finite(fallback_ll)) as.numeric(fallback_ll) else Inf
+  if (!file.exists(tsv_file)) return(best_ll)
+  fsize <- file.info(tsv_file)$size
+  if (is.na(fsize) || fsize <= 0) return(best_ll)
+  dt_prev <- tryCatch(
+    utils::read.delim(tsv_file, sep = "\t", stringsAsFactors = FALSE,
+                      quote = "", comment.char = "", check.names = FALSE),
+    error = function(e) NULL
+  )
+  if (is.null(dt_prev) || !nrow(dt_prev) || !all(c("status", "log_loss") %in% names(dt_prev))) {
+    return(best_ll)
+  }
+  st <- toupper(trimws(as.character(dt_prev$status)))
+  ll <- suppressWarnings(as.numeric(dt_prev$log_loss))
+  kept <- ll[st %in% c("BASELINE", "KEEP") & is.finite(ll)]
+  if (length(kept) > 0L) best_ll <- min(best_ll, min(kept))
+  best_ll
 }
 
 json_val <- function(x) {
@@ -465,7 +486,14 @@ if (file.exists(BF_PATH)) {
   }
 }
 
-gate_pass <- isTRUE(leakage_checks_passed && (delta_ll_vs_baseline < -1e-6) && (cb$p_value < 0.05))
+best_kept_ll <- get_best_kept_ll(tsv_path, baseline_ll)
+delta_ll_vs_champion <- log_loss - best_kept_ll
+if (abs(delta_ll_vs_champion) < 1e-12) delta_ll_vs_champion <- 0.0
+beats_champion <- is.finite(log_loss) && is.finite(best_kept_ll) &&
+  (round(log_loss, 6L) < round(best_kept_ll, 6L) - 1e-9)
+
+gate_pass <- isTRUE(leakage_checks_passed && (delta_ll_vs_baseline < -1e-6) &&
+                    (cb$p_value < 0.05) && beats_champion)
 runtime_sec <- round(proc.time()[[3]] - t_start, 2)
 
 tag <- if (!is.null(tag_arg)) tag_arg else {
@@ -483,6 +511,8 @@ res_obj <- list(
   log_loss                  = round(log_loss, 6),
   baseline_log_loss         = round(baseline_ll, 6),
   delta_ll_vs_baseline      = round(delta_ll_vs_baseline, 6),
+  best_kept_ll              = round(best_kept_ll, 6),
+  delta_ll_vs_champion      = round(delta_ll_vs_champion, 6),
   brier                     = round(brier, 6),
   margin_mae                = round(margin_mae, 4),
   rmse                      = round(rmse, 4),
@@ -499,8 +529,8 @@ res_obj <- list(
   runtime_sec               = runtime_sec
 )
 
-cat(sprintf("TORP AFL Locked OOS (2025-2026) | n=%d (margin_n=%d) | LL=%.5f (base=%.5f, dBase=%+.5f, p_clust=%.4f)\n",
-            res_obj$oos_n, res_obj$margin_n, log_loss, baseline_ll, delta_ll_vs_baseline, cb$p_value))
+cat(sprintf("TORP AFL Locked OOS (2025-2026) | n=%d (margin_n=%d) | LL=%.5f (base=%.5f, dBase=%+.5f, champ=%.5f, dChamp=%+.5f, p_clust=%.4f)\n",
+            res_obj$oos_n, res_obj$margin_n, log_loss, baseline_ll, delta_ll_vs_baseline, best_kept_ll, delta_ll_vs_champion, cb$p_value))
 cat(sprintf("  Brier=%.5f | Margin MAE=%.3f (base=%.3f) | RMSE=%.3f (base=%.3f)\n",
             brier, margin_mae, base_mae, rmse, base_rmse))
 if (market_n > 0L) {
