@@ -846,6 +846,9 @@ build_prediction_state <- function(week = NULL, weeks = NULL, season = NULL,
       # a caller that reuses this state (the matchup step's hand-over) scores
       # with the same one, not whatever is on the release by then.
       margin_calib      = margin_calib,
+      # Fitted Pseudo-Huber orthogonal + H3 late-season residual head (NULL on
+      # cold-start fallback).
+      huber_ortho_head  = huber_ortho_head,
       validation_errors = validation_errors,
       pipeline_start    = .pipeline_start
     )
@@ -1136,6 +1139,41 @@ build_prediction_state <- function(week = NULL, weeks = NULL, season = NULL,
   # Held-out sigma, sized inside only when finals rows exist (torp#252).
   all_preds <- .finals_win_from_margin(all_preds)
 
+  # AFL Pseudo-Huber Orthogonal + H3 Late-Season Residual Head (m2_huber_ortho_v7_epr)
+  # Fitted strictly on completed historical matches using season-grouped OOF
+  # base GAM win probabilities so training never sees in-sample afl_win_mdl fits.
+  # Graceful fallback to base GAM on cold start or missing feature inputs.
+  oof_win_map <- NULL
+  if ("gam_pred_win_oof" %in% names(team_mdl_df)) {
+    oof_h <- team_mdl_df |>
+      dplyr::filter(team_type_fac.x == "home") |>
+      dplyr::transmute(match_id = as.character(match_id), .oof_w = as.numeric(gam_pred_win_oof))
+    oof_a <- team_mdl_df |>
+      dplyr::filter(team_type_fac.x == "away") |>
+      dplyr::transmute(match_id = as.character(match_id), .oof_w = 1 - as.numeric(gam_pred_win_oof))
+    oof_agg <- dplyr::bind_rows(oof_h, oof_a) |>
+      dplyr::group_by(match_id) |>
+      dplyr::summarise(.oof_w = mean(.oof_w, na.rm = TRUE), .groups = "drop")
+    oof_win_map <- stats::setNames(oof_agg$.oof_w, oof_agg$match_id)
+  }
+  huber_ortho_head <- NULL
+  ortho_res <- tryCatch(
+    .apply_afl_huber_ortho_pipeline(
+      all_preds      = all_preds,
+      results_df     = results,
+      xg_df          = xg_df,
+      teams_df       = teams,
+      oof_win_map    = oof_win_map,
+      reconcile_sign = TRUE
+    ),
+    error = function(e) {
+      cli::cli_warn("AFL Huber-Ortho residual head failed ({conditionMessage(e)}); serving base GAM predictions.")
+      list(preds = all_preds, head = NULL)
+    }
+  )
+  all_preds <- ortho_res$preds
+  huber_ortho_head <- ortho_res$head
+
   # Target week predictions (for upload)
   week_gms <- all_preds |>
     dplyr::filter(season == .env$season, round %in% target_weeks) |>
@@ -1230,6 +1268,7 @@ run_predictions_pipeline <- function(week = NULL, weeks = NULL, season = NULL) {
   team_mdl_df    <- state$team_mdl_df
   gam_result     <- state$gam_result
   xgb_result     <- state$xgb_result
+  huber_ortho_head <- state$huber_ortho_head
   .pipeline_start <- state$pipeline_start
 
   # Interactive validation failure: build_prediction_state() returns rather
@@ -1563,6 +1602,32 @@ run_predictions_pipeline <- function(week = NULL, weeks = NULL, season = NULL) {
         }
       }
 
+      if (!is.null(huber_ortho_head)) {
+        ortho_path <- file.path(tempdir(), "match_huber_ortho_head.rds")
+        ortho_out <- huber_ortho_head
+        if (has_torpmodels) {
+          ortho_meta <- torpmodels::build_model_meta(
+            "match_huber_ortho_head", match_seasons_range, list(), NA_character_,
+            n_matches = huber_ortho_head$n_train_bin,
+            extra = list(
+              script = "run_predictions_pipeline",
+              head_name = huber_ortho_head$name,
+              wp_slope = huber_ortho_head$wp_slope,
+              logit_scale = huber_ortho_head$logit_scale
+            )
+          )
+          ortho_out <- torpmodels::stamp_model_meta(ortho_out, ortho_meta)
+        }
+        saveRDS(ortho_out, ortho_path)
+        safe_release_upload(ortho_path, repo = "peteowen1/torpmodels", tag = "core-models")
+        local_cache_ortho <- file.path(cache_dir, "core", "match_huber_ortho_head.rds")
+        if (dir.exists(dirname(local_cache_ortho))) {
+          file.copy(ortho_path, local_cache_ortho, overwrite = TRUE)
+        }
+        cli::cli_alert_success("Uploaded match_huber_ortho_head to torpmodels ({huber_ortho_head$name})")
+        uploaded_files <- c(uploaded_files, "match_huber_ortho_head.rds")
+      }
+
       if (has_torpmodels) {
         torpmodels::update_models_manifest(uploaded_files, tempdir(), "peteowen1/torpmodels", "core-models")
       }
@@ -1581,6 +1646,7 @@ run_predictions_pipeline <- function(week = NULL, weeks = NULL, season = NULL) {
     locked_predictions = combined,
     gam_models = gam_result$models,
     xgb_models = if (!is.null(xgb_result)) xgb_result$models else NULL,
+    huber_ortho_head = huber_ortho_head,
     model_data = team_mdl_df
   ))
 }

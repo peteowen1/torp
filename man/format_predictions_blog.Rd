@@ -25,7 +25,7 @@ columns are written as \code{NA_real_} so the blog reader never hits
 
 \item{model_version}{Default character version tag stamped when \code{preds} lacks
 \code{model_version} or contains \code{NA}/blank entries (defaults to
-\code{AFL_MATCH_MODEL_VERSION}, \code{"torp_base_gam_v6"}).}
+\code{AFL_MATCH_MODEL_VERSION}, \code{"torp_huber_ortho_v7"}).}
 }
 \value{
 Tibble with exactly the columns in \code{PREDICTIONS_BLOG_COLS}, in

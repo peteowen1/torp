@@ -38,18 +38,18 @@ WP_TIME_SCALING <- 15
 #' automated lineage verification (`verify_model_lineage.py`) can verify the
 #' exact serving model without drift.
 #'
-#' Frozen for 2027 Round 1 based on the strict untouched 2025-2026 holdout
-#' (`torp#349`, `eval_afl_weather_travel_strict_holdout.R`, fitted strictly on
-#' `<= 2024` with 100% 2026 Betfair join coverage): pure Base GAM
-#' (`MATCH_BLEND_WEIGHT = 1.0`) beat Betfair Handicap Closing by `-0.01516` LL
-#' (`0.68224` vs `0.69740`, `+23.05%` 3pp ROI on 74 bets) and Handicap Opening
-#' by `-0.01682` LL (`+19.07%` 3pp ROI on 80 bets), beating `v7_Strict` on
-#' Handicap by `-0.02338` LL (`0.68224` vs `0.70562`). Weather and travel
-#' additions were falsified across all 4 Betfair markets. `T9b v7` remains
-#' exported in `R/match_v7_features.R` for 2027 Match Odds Open shadow tracking
-#' without altering frozen Handicap margins.
+#' Promoted from the AFL overnight autoresearch champion (`9959166c`,
+#' `m2_huber_ortho_v7_epr` + `h3_late_season_shrink`) on top of the pure
+#' sequential GAM (`MATCH_BLEND_WEIGHT = 1.0`) + margin recalibration baseline.
+#' Verified on the locked untouched 2025-2026 AFLM holdout (`n = 430` binary /
+#' `434` margin, trained strictly `<= 2024` with zero market inputs):
+#' binary Log-Loss `0.529448 -> 0.517325` (`-0.012124`, season-round cluster
+#' bootstrap `p = 0.0270`), Brier `0.179563 -> 0.174681`, Margin MAE
+#' `25.936 -> 25.735`, cutting the Betfair Match Odds Closing gap by 52.1
+#' percent (`+0.01522 -> +0.00729`, `n = 105`) while retaining Betfair
+#' Handicap Closing edge (`-0.01168` vs market, `n = 102`).
 #' @keywords internal
-AFL_MATCH_MODEL_VERSION <- "torp_base_gam_v6"
+AFL_MATCH_MODEL_VERSION <- "torp_huber_ortho_v7"
 
 #' GAM weight in the GAM/XGBoost Input Blend
 #'
