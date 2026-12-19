@@ -18,4 +18,11 @@ last PBP act before it. Returns the first "Tackle" in each group, with the
 tackler's id and team, so the payments stage can pay him a share of his
 side's pool on that act (\code{NP_TACKLE_POOL_SHARE}, \code{NP_TACKLE_STOPPAGE_SHARE}).
 }
+\details{
+Note on AFL chains API coverage: the chains feed logs explicit "Tackle"
+events on only ~0.3\% of box-score tackles (and "Free Against" on ~0.25\% of
+box-score frees against). Both rules transfer credit from an existing pool
+or disposer without changing the act's net value, so exact 0.000000
+conservation holds regardless of API logging density.
+}
 \keyword{internal}

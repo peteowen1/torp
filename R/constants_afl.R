@@ -139,7 +139,7 @@ AFL_MAX_REGULAR_ROUNDS <- 24L
 #' @keywords internal
 AFL_API_BASE_URL <- "https://aflapi.afl.com.au/afl/v2/"
 
-#' AFL CFS API base URL (fixtures, results, players)
+#' AFL CFS API base URL (fixtures, results, players, chains)
 #' @keywords internal
 AFL_CFS_API_BASE_URL <- "https://api.afl.com.au/cfs/afl/"
 
@@ -153,7 +153,8 @@ AFL_CFS_API_BASE_URL <- "https://api.afl.com.au/cfs/afl/"
 #' @keywords internal
 AFL_API_TIMEOUT_S <- 60
 
-#' AFL chain/play data API base URL
+#' Legacy AFL SAPI base URL (retired Dec 2026; matchPlays now returns HTTP 403,
+#' chains moved to `AFL_CFS_API_BASE_URL` `matchChains/{match_id}`, issue #362)
 #' @keywords internal
 AFL_SAPI_BASE_URL <- "https://sapi.afl.com.au/afl/"
 

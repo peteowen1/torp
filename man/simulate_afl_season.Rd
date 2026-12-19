@@ -57,7 +57,7 @@ intensive). Default FALSE.}
 \item{n_cores}{Number of cores for parallel execution. Defaults to
 \code{parallel::detectCores() - 1} (leaving one core free for the OS/session).
 Set to \code{1L} for sequential execution.
-Values > 1 use \code{\link[parallel:clusterApply]{parallel::parLapply()}} with reproducible L'Ecuyer-CMRG
+Values > 1 use \code{\link[parallel:parLapply]{parallel::parLapply()}} with reproducible L'Ecuyer-CMRG
 random streams. Progress bars are not shown in parallel mode.}
 }
 \value{

@@ -8,7 +8,8 @@ explain_epr(
   player,
   season_val = get_afl_season(type = "current"),
   round_val = get_afl_week(type = "next"),
-  top_n = 15
+  top_n = 15,
+  grace_days = EPR_GRACE_DAYS
 )
 }
 \arguments{
@@ -19,6 +20,9 @@ explain_epr(
 \item{round_val}{Round number. Default is next round.}
 
 \item{top_n}{Number of most recent games to show. Default 15.}
+
+\item{grace_days}{Off-season inactivity grace period in days (default
+\code{EPR_GRACE_DAYS} = 150), matching \code{\link{calculate_epr_stats}}.}
 }
 \value{
 Invisibly returns a list with \code{game_trace} (per-game data.table)

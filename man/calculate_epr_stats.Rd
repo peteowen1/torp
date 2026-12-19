@@ -21,6 +21,7 @@ calculate_epr_stats(
   prior_rate_disp = EPR_PRIOR_RATE_DISP,
   prior_rate_spoil = EPR_PRIOR_RATE_SPOIL,
   prior_rate_hitout = EPR_PRIOR_RATE_HITOUT,
+  grace_days = EPR_GRACE_DAYS,
   ...
 )
 }
@@ -56,6 +57,9 @@ calculate_epr_stats(
 \item{prior_rate_spoil}{Prior rate for spoil shrinkage target. Default is \code{EPR_PRIOR_RATE_SPOIL}.}
 
 \item{prior_rate_hitout}{Prior rate for hitout shrinkage target. Default is \code{EPR_PRIOR_RATE_HITOUT}.}
+
+\item{grace_days}{Off-season inactivity grace period in days applied to each
+player's gap since their most recent match. Default is \code{EPR_GRACE_DAYS} (150).}
 
 \item{...}{Additional arguments (currently unused, reserved for future parameters).}
 }

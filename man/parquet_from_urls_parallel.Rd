@@ -8,7 +8,9 @@ parquet_from_urls_parallel(
   urls,
   use_cache = FALSE,
   max_age_days = DISK_CACHE_DEFAULT_AGE_DAYS,
-  columns = NULL
+  columns = NULL,
+  seasons = TRUE,
+  rounds = TRUE
 )
 }
 \arguments{
@@ -19,6 +21,10 @@ parquet_from_urls_parallel(
 \item{max_age_days}{Maximum disk cache age in days.}
 
 \item{columns}{Optional character vector of column names to select.}
+
+\item{seasons}{Optional numeric season filter pushed to Arrow C++ (or \code{TRUE}).}
+
+\item{rounds}{Optional numeric round filter pushed to Arrow C++ (or \code{TRUE}).}
 }
 \value{
 A data.table with all files combined
@@ -27,6 +33,7 @@ A data.table with all files combined
 Always checks local \verb{torpdata/data/} first for each URL (with smart
 staleness), then optionally checks disk cache, then downloads missing
 files in parallel. Local files are batch-read via \code{arrow::open_dataset()}
-for speed. Downloaded data is auto-saved to local storage.
+with C++ predicate/column pushdown for speed and low memory usage.
+Downloaded data is auto-saved to local storage.
 }
 \keyword{internal}

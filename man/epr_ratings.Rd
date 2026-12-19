@@ -23,7 +23,8 @@ epr_ratings(
   prior_rate_recv = EPR_PRIOR_RATE_RECV,
   prior_rate_disp = EPR_PRIOR_RATE_DISP,
   prior_rate_spoil = EPR_PRIOR_RATE_SPOIL,
-  prior_rate_hitout = EPR_PRIOR_RATE_HITOUT
+  prior_rate_hitout = EPR_PRIOR_RATE_HITOUT,
+  grace_days = EPR_GRACE_DAYS
 )
 }
 \arguments{
@@ -76,6 +77,11 @@ average, but still have the average subtracted).}
 \item{prior_rate_spoil}{Prior rate for spoil shrinkage target. Default is \code{EPR_PRIOR_RATE_SPOIL}.}
 
 \item{prior_rate_hitout}{Prior rate for hitout shrinkage target. Default is \code{EPR_PRIOR_RATE_HITOUT}.}
+
+\item{grace_days}{Off-season inactivity grace period in days applied to each
+player's gap since their most recent match before inactivity decay begins.
+Default is \code{EPR_GRACE_DAYS} (150). Set to \code{0} for legacy ungraced
+decay.}
 }
 \value{
 A data frame with columns: \code{player_id}, \code{player_name},

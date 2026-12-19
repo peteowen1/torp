@@ -59,7 +59,24 @@ row order) plus \code{ridge_margin}, \code{ridge_resid}, \code{ridge_fast_diff},
 }
 \description{
 Computes the seven pre-game orthogonal differentials required by
-\code{\link[=fit_afl_huber_ortho_head]{fit_afl_huber_ortho_head()}} and
-\code{\link[=predict_afl_huber_ortho_head]{predict_afl_huber_ortho_head()}} from
-match predictions, historical results, expected scores, and named lineups.
+\code{\link[=fit_afl_huber_ortho_head]{fit_afl_huber_ortho_head()}} and \code{\link[=predict_afl_huber_ortho_head]{predict_afl_huber_ortho_head()}} from
+match predictions, historical results, expected scores, and named lineups:
+\code{ridge_resid}, \code{ridge_fast_diff}, \code{conv_luck_diff}, \code{cont4_diff},
+\code{rook_diff}, \code{exp_diff}, and \code{epr_psr_diff}.
+}
+\details{
+All features are strictly causal:
+\itemize{
+\item Two-horizon Ridge xScore ratings (\code{fit_afl_ridge_xscore()}) are
+fitted on weekly cutoffs (\code{as_of_date = week_start - 1L}) using only
+completed matches strictly prior to each week.
+\item Shot-accuracy mean reversion (\code{compute_afl_shot_accuracy_reversion()})
+is strictly lagged and supports upcoming matches with \code{margin = NA}.
+\item Named-23 lineup continuity and rookie share
+(\code{compute_afl_lineup_continuity()}) use only strictly prior appearances.
+}
+
+Team names across \code{preds_df}, \code{results_df}, and \code{teams_df} are normalised
+internally via \code{\link[=torp_replace_teams]{torp_replace_teams()}} so AFL API abbreviations and
+Indigenous Round aliases align cleanly without altering original columns.
 }

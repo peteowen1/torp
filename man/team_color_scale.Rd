@@ -7,7 +7,7 @@
 team_color_scale(...)
 }
 \arguments{
-\item{...}{Additional arguments passed to \code{\link[ggplot2:scale_manual]{ggplot2::scale_colour_manual()}}.}
+\item{...}{Additional arguments passed to \code{\link[ggplot2:scale_colour_manual]{ggplot2::scale_colour_manual()}}.}
 }
 \value{
 A ggplot2 colour scale.

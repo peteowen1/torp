@@ -4,7 +4,14 @@
 \alias{calculate_torp}
 \title{Calculate TORP (Total Over Replacement Predictive-value)}
 \usage{
-calculate_torp(epr_df, psr_df, epr_weight = TORP_EPR_WEIGHT)
+calculate_torp(
+  epr_df,
+  psr_df,
+  epr_weight = TORP_EPR_WEIGHT,
+  apply_age = FALSE,
+  last_dates = NULL,
+  ref_date = NULL
+)
 }
 \arguments{
 \item{epr_df}{Data frame with EPR ratings (must contain \code{player_id}, \code{epr}).}
@@ -12,6 +19,19 @@ calculate_torp(epr_df, psr_df, epr_weight = TORP_EPR_WEIGHT)
 \item{psr_df}{Data frame with PSR ratings (must contain \code{player_id}, \code{psr}).}
 
 \item{epr_weight}{Weight for EPR in the blend. Default is \code{TORP_EPR_WEIGHT} (0.5).}
+
+\item{apply_age}{Logical. If \code{TRUE}, applies the OOS-validated additive
+AFL longitudinal concave age delta (\code{\link{torp_age_delta}},
+\code{peak = 25.1}) on top of the blended \code{torp} rating when age and
+inactivity gap (\code{days_since_last}, \code{age_last}, or
+\code{last_dates} + \code{ref_date}) are available. Default \code{FALSE}
+for backwards compatibility.}
+
+\item{last_dates}{Optional last-match-date lookup forwarded to
+\code{\link{apply_torp_age_delta}} when \code{apply_age = TRUE}.}
+
+\item{ref_date}{Optional reference \code{Date} forwarded to
+\code{\link{apply_torp_age_delta}} when \code{apply_age = TRUE}.}
 }
 \value{
 A data frame with all EPR columns plus \code{psr} and \code{torp} (blended).

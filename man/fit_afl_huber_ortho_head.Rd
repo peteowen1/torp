@@ -19,7 +19,9 @@ fit_afl_huber_ortho_head(
 \arguments{
 \item{train_df}{Match-level training data frame with \code{season}, \code{round_num}
 (or \code{round}), \code{pred_margin}, \code{pred_win}, \code{actual_margin} (or \code{margin}),
-and the seven orthogonal feature columns.}
+and the seven orthogonal feature columns (\code{ridge_resid}, \code{ridge_fast_diff},
+\code{conv_luck_diff}, \code{cont4_diff}, \code{rook_diff}, \code{exp_diff}, and either
+\code{epr_psr_diff} or \code{epr_diff} + \code{psr_diff}).}
 
 \item{delta}{Pseudo-Huber transition scale in margin points (default \code{35.0}).}
 

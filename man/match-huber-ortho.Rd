@@ -5,35 +5,34 @@
 \title{AFL Pseudo-Huber Orthogonal Residual Head + Late-Season Shrinkage (m2 + H3)}
 \description{
 Production implementation of the AFL overnight autoresearch champion
-(\code{9959166c}: \code{m2_huber_ortho_v7_epr} + \code{h3_late_season_shrink}),
-verified on the locked 2025-2026 AFLM holdout (\code{n = 430} binary /
-\code{434} margin, trained strictly on \code{<= 2024} with zero market inputs):
+(\verb{9959166c}: \code{m2_huber_ortho_v7_epr} + \code{h3_late_season_shrink}), verified on
+the locked 2025-2026 AFLM holdout (\code{n = 430} binary / \code{434} margin, trained
+strictly on \verb{<= 2024} with zero market inputs):
 \itemize{
-  \item Holdout binary Log-Loss: \code{0.529448 -> 0.517325} (\code{-0.012124},
-    season-round cluster bootstrap \code{p = 0.0270}).
-  \item Brier Score: \code{0.179563 -> 0.174681}.
-  \item Margin MAE: \code{25.936 -> 25.735} pts (RMSE \code{32.701 -> 32.545} pts).
-  \item Betfair Match Odds Closing gap cut by 52.1 percent (\code{+0.01522 -> +0.00729},
-    \code{n = 105}) while retaining Betfair Handicap Closing edge (\code{-0.01168} vs
-    market, \code{n = 102}).
+\item Holdout binary Log-Loss: \code{0.529448 -> 0.517325} (\code{-0.012124},
+season-round cluster bootstrap \code{p = 0.0270}).
+\item Brier Score: \code{0.179563 -> 0.174681}.
+\item Margin MAE: \code{25.936 -> 25.735} pts (RMSE \code{32.701 -> 32.545} pts).
+\item Betfair Match Odds Closing gap cut by 52.1 percent (\code{+0.01522 -> +0.00729},
+\code{n = 105}) while retaining Betfair Handicap Closing edge (\code{-0.01168} vs
+market, \code{n = 102}).
 }
 }
 \details{
 Architecture:
 \enumerate{
-  \item Seven strictly-causal orthogonal features built on top of the base
-    TORP GAM predictions: \code{ridge_resid} (\code{ridge_margin - pred_margin}),
-    \code{ridge_fast_diff}, \code{2 * tanh(z(conv_luck_diff) / 2)}, \code{cont4_diff},
-    \code{rook_diff}, \code{exp_diff}, and \code{epr_psr_diff} (\code{epr_diff - psr_diff}).
-  \item Pseudo-Huber L2 continuous margin residual head (\code{delta = 35} pts)
-    downweighting 80-120pt AFL junk-time blowouts; L2 penalty tuned via
-    leave-one-season-out (LOSO) CV.
-  \item Conservative Handicap margin head (\code{lam_hc = max(3 * lam_m, 900)},
-    6pt \code{tanh} cap) preserving line/handicap calibration.
-  \item H3 late-season shrinkage layer (\code{round_num \%in\% 17:24}) fitting an
-    L2-penalized offset logistic correction on \code{(is_late * lgt, is_late * cont4,
-    is_late * rook)} via LOSO CV.
-  \item Joint LOSO CV projection of denoised \code{dm_wp / sigma_base} into the
-    WP logit on top of H3 with tuned \code{(wp_slope, logit_scale)}.
+\item Seven strictly-causal orthogonal features built on top of the base
+TORP GAM predictions: \code{ridge_resid} (\code{ridge_margin - pred_margin}),
+\code{ridge_fast_diff}, \code{2 * tanh(z(conv_luck_diff) / 2)}, \code{cont4_diff},
+\code{rook_diff}, \code{exp_diff}, and \code{epr_psr_diff} (\code{epr_diff - psr_diff}).
+\item Pseudo-Huber L2 continuous margin residual head (\code{delta = 35} pts)
+downweighting 80-120pt AFL junk-time blowouts; L2 penalty tuned via
+leave-one-season-out (LOSO) CV.
+\item Conservative Handicap margin head (\code{lam_hc = max(3 * lam_m, 900)},
+6pt \code{tanh} cap) preserving line/handicap calibration.
+\item H3 late-season shrinkage layer (\code{round_num \%in\% 17:24}) fitting an
+L2-penalized offset logistic correction on \verb{(is_late * lgt, is_late * cont4, is_late * rook)} via LOSO CV.
+\item Joint LOSO CV projection of denoised \code{dm_wp / sigma_base} into the
+WP logit on top of H3 with tuned \verb{(wp_slope, logit_scale)}.
 }
 }

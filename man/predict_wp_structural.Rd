@@ -18,8 +18,15 @@ predict_wp_structural(
 \code{away_points}, \code{est_match_remaining}, \code{period},
 \code{pred_margin}, plus EPV columns required by \code{threat_mode}.}
 
-\item{threat_mode}{How live ball threat enters: \code{"epv_shift"} (default),
-\code{"exact5"}, or \code{"board_only"}.}
+\item{threat_mode}{How live ball threat enters:
+\describe{
+\item{\code{"epv_shift"}}{(Default) Evaluates \eqn{H(m + \text{exp\_pts} \cdot s)}
+where \eqn{s = +1} if home has possession and \eqn{-1} if away.}
+\item{\code{"exact5"}}{Exact 5-outcome next-score EPV mixture over
+\code{no_score}, \code{goal} (+6), \code{behind} (+1),
+\code{opp_behind} (-1), and \code{opp_goal} (-6).}
+\item{\code{"board_only"}}{Scoreboard + clock + pre-match strength only.}
+}}
 
 \item{team_agnostic}{Logical, default \code{FALSE}. When \code{TRUE}, sets
 \code{pred_margin = 0} (even-strength teams view for neutral WPA).}
@@ -34,6 +41,7 @@ team's perspective.
 }
 \seealso{
 Other win probability:
-\code{\link{add_wp_prematch_strength}()},
-\code{\link{train_wp_structural}()}
+\code{\link[=add_wp_prematch_strength]{add_wp_prematch_strength()}},
+\code{\link[=train_wp_structural]{train_wp_structural()}}
 }
+\concept{win probability}

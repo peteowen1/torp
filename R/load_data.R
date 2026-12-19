@@ -1411,14 +1411,14 @@ load_fixtures <- function(seasons = NULL, all = FALSE, use_disk_cache = FALSE,
   out
 }
 
-#' Validate seasons for fixtures, allowing next year when asked for by name
+#' Validate seasons for fixtures and player details, allowing next year by name
 #'
-#' The AFL publishes a season's fixture during the previous year's off-season
-#' (the 2027 opening round was out by October 2026), but every other loader
-#' caps seasons at the current calendar year, where data cannot yet exist.
-#' Fixtures alone accept next year, and only when it is named explicitly:
-#' `seasons = TRUE` still stops at the current year, because pipelines that
-#' read all fixtures (the stat-ratings rebuild among them) would otherwise
+#' The AFL publishes a season's fixture and club lists during the previous
+#' year's off-season (the 2027 fixture and squads were out by late 2026), while
+#' game-result loaders cap seasons at the current calendar year, where match
+#' data cannot yet exist. `load_fixtures()` and `load_player_details()` accept
+#' next year only when it is named explicitly: `seasons = TRUE` still stops at
+#' the current year, because pipelines that read all seasons would otherwise
 #' start producing rows for an unplayed season.
 #'
 #' @param seasons Numeric seasons or `TRUE`.
@@ -1552,7 +1552,7 @@ load_results <- function(seasons = get_afl_season(), use_disk_cache = FALSE, col
 load_player_details <- function(seasons = get_afl_season(), use_disk_cache = TRUE, refresh = FALSE,
                                 columns = NULL, comp = "AFLM") {
   .validate_afl_comp(comp)
-  seasons <- .validate_seasons_comp(seasons, comp)
+  seasons <- .validate_fixture_seasons(seasons, comp)
 
   cache_prefix <- if (comp == "AFLM") "player_details" else paste0("player_details_", comp)
 

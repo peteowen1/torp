@@ -46,8 +46,16 @@ import pyarrow.parquet as pq
 from scipy.optimize import minimize
 from scipy.special import expit
 
-DEFAULT_DATA_DIR = r"C:\dev\torpverse\torpdata\data"
-DEFAULT_OUT_DIR = r"C:\dev\torpverse\torpdata\blog\afl_explorer"
+DEFAULT_DATA_DIR = (
+    r"C:\dev\torpverse\torpdata\data"
+    if os.name == "nt"
+    else os.environ.get("TORPDATA_DIR", "data-raw/torpdata-cache")
+)
+DEFAULT_OUT_DIR = (
+    r"C:\dev\torpverse\torpdata\blog\afl_explorer"
+    if os.name == "nt"
+    else os.environ.get("AFL_EXPLORER_OUT_DIR", "data-raw/afl_explorer_out")
+)
 R2_BUCKET = "inthegame-data"
 R2_PREFIX = "afl"
 R2_ORIGIN_BASE = "https://origin.inthegame.blog/afl"
@@ -166,8 +174,8 @@ def _derive_round_label(
 def fit_structural_wp_model(data_dir: Path) -> dict:
     """Fit leak-free 6-parameter Brownian-motion structural WP strictly on 2021-2024 PBP."""
     t0 = time.time()
-    pbp_files = [str(data_dir / f"pbp_data_{yr}_all.parquet") for yr in TRAIN_SEASONS]
-    ret_files = [str(data_dir / f"retrodictions_{yr}.parquet") for yr in TRAIN_SEASONS]
+    pbp_files = [(data_dir / f"pbp_data_{yr}_all.parquet").as_posix() for yr in TRAIN_SEASONS]
+    ret_files = [(data_dir / f"retrodictions_{yr}.parquet").as_posix() for yr in TRAIN_SEASONS]
     for fp in pbp_files + ret_files:
         if not Path(fp).exists():
             raise FileNotFoundError(f"Missing historical training file: {fp}")
@@ -281,16 +289,19 @@ def eval_home_wp(params: dict, m_vec: np.ndarray, rem_sec: np.ndarray, pred_marg
 def load_target_data(data_dir: Path) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """Load 2025-2026 PBP, results metadata, and pre-match retrodictions."""
     t0 = time.time()
-    pbp_files = [str(data_dir / f"pbp_data_{yr}_all.parquet") for yr in TARGET_SEASONS]
-    res_files = [str(data_dir / f"results_{yr}.parquet") for yr in TARGET_SEASONS]
-    ret_files = [str(data_dir / f"retrodictions_{yr}.parquet") for yr in TARGET_SEASONS]
+    pbp_files = [(data_dir / f"pbp_data_{yr}_all.parquet").as_posix() for yr in TARGET_SEASONS]
+    res_files = [(data_dir / f"results_{yr}.parquet").as_posix() for yr in TARGET_SEASONS]
+    ret_files = [(data_dir / f"retrodictions_{yr}.parquet").as_posix() for yr in TARGET_SEASONS]
+    for fp in pbp_files + res_files + ret_files:
+        if not Path(fp).exists():
+            raise FileNotFoundError(f"Missing target data file: {fp}")
 
     con = duckdb.connect()
 
     # Load results metadata per season cleanly (2026 has metadata_finals_match_label; 2025 does not)
     res_frames = []
     for yr in TARGET_SEASONS:
-        rp = str(data_dir / f"results_{yr}.parquet")
+        rp = (data_dir / f"results_{yr}.parquet").as_posix()
         cols = set(con.execute(f"DESCRIBE SELECT * FROM read_parquet('{rp}')").df()["column_name"].tolist())
         fl_expr = "COALESCE(CAST(metadata_finals_match_label AS VARCHAR), '')" if "metadata_finals_match_label" in cols else "''"
         df_r = con.execute(f"""
@@ -511,13 +522,29 @@ def upload_to_r2(out_dir: Path, files: List[str]) -> List[dict]:
                 "--cache-control", R2_CACHE_CONTROL,
             ]
         print(f"  [R2 PUT] {obj_key} ({fpath.stat().st_size:,} bytes)...")
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode != 0:
-            raise RuntimeError(f"wrangler put failed for {fname}:\n{res.stdout}\n{res.stderr}")
+        last_res = None
+        for attempt in range(1, 4):
+            last_res = subprocess.run(cmd, capture_output=True, text=True)
+            if last_res.returncode == 0:
+                break
+            if attempt < 3:
+                wait_s = 2 ** attempt
+                print(f"  [WARN] wrangler put attempt {attempt}/3 failed for {fname}; retrying in {wait_s}s...")
+                time.sleep(wait_s)
+        if last_res is None or last_res.returncode != 0:
+            raise RuntimeError(
+                f"wrangler put failed for {fname} after 3 attempts:\n"
+                f"{getattr(last_res, 'stdout', '')}\n{getattr(last_res, 'stderr', '')}"
+            )
 
-        # Verify byte-exact upload + schema against R2 public URL (with cache-busting query or direct check)
+        # Verify byte-exact upload + schema against R2 public URL (cache-busted so a warm 5-min edge cache doesn't mask fresh bytes)
         pub_url = f"{R2_PUBLIC_BASE}/{fname}"
-        req = urllib.request.Request(pub_url, method="GET", headers={"User-Agent": "torp-explorer-verify/1.0"})
+        verify_url = f"{pub_url}?cb={int(time.time())}"
+        req = urllib.request.Request(
+            verify_url,
+            method="GET",
+            headers={"User-Agent": "torp-explorer-verify/1.0", "Cache-Control": "no-cache"},
+        )
         with urllib.request.urlopen(req, timeout=30) as resp:
             status = resp.status
             cc = resp.headers.get("Cache-Control", "")

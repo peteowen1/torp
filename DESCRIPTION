@@ -31,7 +31,6 @@ Imports:
     withr (>= 2.5.0)
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
-RoxygenNote: 7.3.3
 Suggests:
     codetools,
     geosphere,
@@ -59,3 +58,4 @@ Remotes:
 URL: https://peteowen1.github.io/torp/, https://github.com/peteowen1/torp
 BugReports: https://github.com/peteowen1/torp/issues
 VignetteBuilder: knitr
+Config/roxygen2/version: 8.1.2
