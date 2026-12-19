@@ -47,8 +47,21 @@ base scoreboard model and applied post-hoc in
 \code{\link{predict_wp_structural}} via EPV shift or the exact 5-outcome
 next-score mixture.
 }
+\details{
+Two backends are supported:
+\describe{
+\item{\code{"brownian"}}{(Default) Smooth 6-parameter Brownian-motion
+logistic model, strictly monotone in both home score margin and pre-match
+expected margin with zero tree stair-steps.}
+\item{\code{"xgboost"}}{Monotone-constrained gradient boosted trees using
+physics-informed scoreboard features (\code{est_match_remaining},
+\code{m_home}, \code{period}, \code{pred_margin}, \code{exp_final_margin},
+\code{score_z}, \code{margin_z}).}
+}
+}
 \seealso{
 Other win probability:
-\code{\link{add_wp_prematch_strength}()},
-\code{\link{predict_wp_structural}()}
+\code{\link[=add_wp_prematch_strength]{add_wp_prematch_strength()}},
+\code{\link[=predict_wp_structural]{predict_wp_structural()}}
 }
+\concept{win probability}

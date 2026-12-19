@@ -11,7 +11,9 @@ predict_afl_total_points(
   precip_mm = 0,
   wind_kmh = 12,
   total_line = 165.5,
-  total_sd = 28.6
+  total_sd = 28.6,
+  humidity_pct = NULL,
+  temp_c = NULL
 )
 }
 \arguments{
@@ -30,6 +32,17 @@ automatically shield rain and wind (\code{is_roof = 1}).}
 \item{total_line}{Optional Over/Under line to price (default \code{165.5}).}
 
 \item{total_sd}{Predictive residual SD (default \code{28.6}).}
+
+\item{humidity_pct}{Optional expected match-window relative humidity in \verb{\%}
+(default \code{NULL}). When supplied (or when \code{temp_c} is supplied), activates
+the OOS-validated full roof-shielded weather specification (Tune \verb{<= 2023},
+Holdout \code{2024-2026} \code{n = 650}: cuts 1-day forecast RMSE \code{-0.592} pts,
+\code{p = 0.0120}; observed \code{-0.670} pts, \code{p = 0.0020}). Marvel/Docklands
+indoor venues automatically shield humidity to \verb{50\%} and temperature to
+\verb{20C}.}
+
+\item{temp_c}{Optional expected match-window temperature in degrees C
+(default \code{NULL}, neutral \code{18.0} when only \code{humidity_pct} is supplied).}
 }
 \value{
 A \code{data.frame} with \code{pred_total}, \code{is_roof}, \code{eff_precip_mm},

@@ -1,0 +1,139 @@
+name: AFL Stathead Explorer R2 Refresh
+
+# Rebuilds the 3 browser-safe Snappy Parquets served to inthegame.blog's
+# AFL Stathead Play, Shot & Match Explorer:
+#   - afl/afl_explorer_plays.parquet   (2025-2026 high-signal plays + ALL shots)
+#   - afl/afl_explorer_matches.parquet (all 2025-2026 matches with comeback/upset/excitement)
+#   - afl/afl_explorer_players.parquet (full-PBP 2025-2026 player aggregates)
+#
+# Fits the leak-free Structural Brownian WP model strictly on 2021-2024 PBP +
+# retrodictions downloaded from peteowen1/torpdata releases, builds & verifies
+# the 3 parquets (zero int64/uint64, zero NaN/Inf, SNAPPY, <= 3.5 MB plays),
+# and publishes them to Cloudflare R2 (`inthegame-data/afl/`) with
+# `Cache-Control: public, max-age=300`.
+#
+# NOTE: GitHub fires `schedule` only from the DEFAULT branch (`main`).
+# Requires repository secrets on `peteowen1/torp`:
+#   - WORKFLOW_PAT           (read torpdata releases even if private / avoid rate limits)
+#   - CLOUDFLARE_R2_TOKEN    (R2 Object Write token for bucket `inthegame-data`)
+#   - CLOUDFLARE_ACCOUNT_ID  (Cloudflare account ID)
+
+on:
+  schedule:
+    # Mondays & Fridays 09:00 UTC -- after weekend rounds settle and before
+    # Friday-night games, keeping the Explorer fresh during the AFL season.
+    - cron: '0 9 * * 1,5'
+
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and validate parquets without uploading to R2'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: afl-explorer-r2-refresh
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  refresh-explorer-parquets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install duckdb numpy pandas pyarrow scipy
+
+      - name: Download torpdata source parquets
+        env:
+          GH_TOKEN: ${{ secrets.WORKFLOW_PAT || github.token }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/torpdata"
+
+          # 2021-2024 training window + 2025-2026 explorer target window
+          for yr in 2021 2022 2023 2024 2025 2026; do
+            gh release download pbp-data \
+              -R peteowen1/torpdata \
+              -p "pbp_data_${yr}_all.parquet" \
+              -D "${RUNNER_TEMP}/torpdata" \
+              --clobber
+            gh release download retrodictions \
+              -R peteowen1/torpdata \
+              -p "retrodictions_${yr}.parquet" \
+              -D "${RUNNER_TEMP}/torpdata" \
+              --clobber
+          done
+
+          for yr in 2025 2026; do
+            gh release download results-data \
+              -R peteowen1/torpdata \
+              -p "results_${yr}.parquet" \
+              -D "${RUNNER_TEMP}/torpdata" \
+              --clobber
+          done
+
+          ls -lh "${RUNNER_TEMP}/torpdata"
+
+      - name: Setup Node.js (for Wrangler R2 upload)
+        if: ${{ !inputs.dry_run }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+
+      - name: Install Wrangler
+        if: ${{ !inputs.dry_run }}
+        run: npm install -g wrangler@4
+
+      - name: Build, verify, and publish AFL Explorer Parquets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/afl_explorer_out"
+          if [ "${DRY_RUN}" = "true" ]; then
+            echo "Dry-run mode: building and verifying locally without R2 upload."
+            python data-raw/build_afl_explorer_parquets.py \
+              --data-dir "${RUNNER_TEMP}/torpdata" \
+              --out-dir "${RUNNER_TEMP}/afl_explorer_out"
+          else
+            if [ -z "${CLOUDFLARE_API_TOKEN}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID}" ]; then
+              echo "::error::Cloudflare R2 credentials (CLOUDFLARE_R2_TOKEN, CLOUDFLARE_ACCOUNT_ID) are not configured on peteowen1/torp"
+              exit 1
+            fi
+            python data-raw/build_afl_explorer_parquets.py \
+              --data-dir "${RUNNER_TEMP}/torpdata" \
+              --out-dir "${RUNNER_TEMP}/afl_explorer_out" \
+              --upload
+          fi
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "## AFL Stathead Explorer R2 Refresh"
+            echo ""
+            echo "- **Date:** $(date -u +'%Y-%m-%d %H:%M UTC')"
+            echo "- **Trigger:** \`${{ github.event_name }}\`"
+            echo "- **Dry run:** \`${{ inputs.dry_run && 'true' || 'false' }}\`"
+            echo "- **Result:** \`${{ job.status }}\`"
+            if [ -f "${RUNNER_TEMP}/afl_explorer_out/build_summary.json" ]; then
+              echo ""
+              echo "### Built Parquets"
+              python -c 'import json, os; s = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "afl_explorer_out", "build_summary.json"), encoding="utf-8")); [print("- `%s`: %s rows, %.1f KB" % (f["file"], format(f["rows"], ","), f["bytes"] / 1024.0)) for f in s.get("files", [])]'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

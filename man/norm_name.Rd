@@ -33,6 +33,6 @@ norm_name(c("Cam Zurhaar", "Cameron   Zurhaar", "  Jose Lopez "))
 
 }
 \seealso{
-\code{\link[stringi:stri_trans_general]{stringi::stri_trans_general()}}, \code{\link[stringr:case]{stringr::str_to_lower()}}
+\code{\link[stringi:stri_trans_general]{stringi::stri_trans_general()}}, \code{\link[stringr:str_to_lower]{stringr::str_to_lower()}}
 }
 \keyword{internal}

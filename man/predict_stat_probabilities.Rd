@@ -9,7 +9,7 @@ predict_stat_probabilities(
   stat,
   thresholds,
   projection_model = NULL,
-  method = c("tog_nb_mixture", "nb", "poisson"),
+  method = c("tog_nb_mixture", "nb", "zinb", "poisson"),
   dispersion = NULL
 )
 }

@@ -70,6 +70,7 @@ reference:
     desc: Add expected points, win probability, and shot predictions to play-by-play data
     contents:
       - add_epv_vars
+      - score_torp_causal_ep_onnx
       - add_wp_vars
       - add_wp_prematch_strength
       - train_wp_structural

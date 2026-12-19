@@ -4,7 +4,12 @@
 \alias{add_wp_prematch_strength}
 \title{Join pre-match team strength onto AFL play-by-play data}
 \usage{
-add_wp_prematch_strength(pbp, match_preds, min_coverage = 0.95, drop_missing = TRUE)
+add_wp_prematch_strength(
+  pbp,
+  match_preds,
+  min_coverage = 0.95,
+  drop_missing = TRUE
+)
 }
 \arguments{
 \item{pbp}{Play-by-play data frame or data.table containing \code{match_id}.}
@@ -30,6 +35,7 @@ rather than silently filled with 0.
 }
 \seealso{
 Other win probability:
-\code{\link{predict_wp_structural}()},
-\code{\link{train_wp_structural}()}
+\code{\link[=predict_wp_structural]{predict_wp_structural()}},
+\code{\link[=train_wp_structural]{train_wp_structural()}}
 }
+\concept{win probability}

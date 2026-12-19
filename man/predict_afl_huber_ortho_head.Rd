@@ -10,11 +10,17 @@ predict_afl_huber_ortho_head(object, newdata, reconcile_sign = FALSE)
 \item{object}{Fitted \code{"afl_huber_ortho_head"} from \code{\link[=fit_afl_huber_ortho_head]{fit_afl_huber_ortho_head()}}.}
 
 \item{newdata}{Data frame with \code{pred_win}, \code{pred_margin}, optional \code{round_num}
-(or \code{round}), optional \code{match_id}, and orthogonal feature columns.}
+(or \code{round}), optional \code{match_id}, and orthogonal feature columns. Any
+missing or non-finite feature values are imputed to training means
+(standardised 0, neutral).}
 
-\item{reconcile_sign}{If \code{TRUE}, nudge \code{pred_margin} to \code{sign(pred_win - 0.5) * 0.5}
-on the rare rows where the uncapped WP projection and 6pt-capped Handicap margin
-disagree meaningfully in sign, keeping \code{pred_win} unchanged. Default \code{FALSE}.}
+\item{reconcile_sign}{If \code{TRUE}, on the rare rows (~1.4 percent) where the
+uncapped WP projection crosses 0.50 while the 6pt-capped Handicap margin
+remains on the opposite side (\code{abs(pred_margin) > 1} and
+\code{abs(pred_win - 0.5) > 0.02} with opposing signs), nudge \code{pred_margin} to
+\code{sign(pred_win - 0.5) * 0.5} so production sign-agreement validation never
+aborts while \code{pred_win} stays unchanged. Default \code{FALSE} reproduces the
+exact autoresearch champion output.}
 }
 \value{
 A \code{data.frame} with \code{pred_win}, \code{pred_margin}, \code{margin_sd},
