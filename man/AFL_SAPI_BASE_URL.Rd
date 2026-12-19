@@ -2,11 +2,13 @@
 % Please edit documentation in R/constants_afl.R
 \name{AFL_SAPI_BASE_URL}
 \alias{AFL_SAPI_BASE_URL}
-\title{AFL chain/play data API base URL}
+\title{Legacy AFL SAPI base URL (retired Dec 2026; matchPlays now returns HTTP 403,
+chains moved to \code{AFL_CFS_API_BASE_URL} \code{matchChains/{match_id}}, issue #362)}
 \usage{
 AFL_SAPI_BASE_URL
 }
 \description{
-AFL chain/play data API base URL
+Legacy AFL SAPI base URL (retired Dec 2026; matchPlays now returns HTTP 403,
+chains moved to \code{AFL_CFS_API_BASE_URL} \code{matchChains/{match_id}}, issue #362)
 }
 \keyword{internal}

@@ -2,11 +2,11 @@
 % Please edit documentation in R/constants_afl.R
 \name{AFL_CFS_API_BASE_URL}
 \alias{AFL_CFS_API_BASE_URL}
-\title{AFL CFS API base URL (fixtures, results, players)}
+\title{AFL CFS API base URL (fixtures, results, players, chains)}
 \usage{
 AFL_CFS_API_BASE_URL
 }
 \description{
-AFL CFS API base URL (fixtures, results, players)
+AFL CFS API base URL (fixtures, results, players, chains)
 }
 \keyword{internal}

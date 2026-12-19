@@ -44,7 +44,7 @@ get_match_chains <- function(season = get_afl_season(), round = NA, comp = "AFLM
   if (comp != "AFLM") {
     cli::cli_abort(c(
       "Chain data is not available for comp {.val {comp}}.",
-      "i" = "Verified live 2026-08-24 against every AFLW season 2018-2026: the AFL API's matchPlays endpoint returns an empty match shell for every AFLW match ID tested. Only \"AFLM\" is supported here.",
+      "i" = "Verified live against AFLW seasons 2018-2026: the AFL API's matchChains endpoint returns an empty match shell for every AFLW match ID tested. Only \"AFLM\" is supported here.",
       "i" = "AFLW fixtures/results/stats/rosters ARE available -- see {.fn get_afl_fixtures}."
     ))
   }
@@ -483,7 +483,9 @@ get_many_game_chains <- function(games_vector) {
 #' @keywords internal
 #'
 get_game_chains <- function(match_id) {
-  url <- paste0(AFL_SAPI_BASE_URL, "matchPlays/", match_id)
+  # AFL retired sapi.afl.com.au/afl/matchPlays/ (HTTP 403) in Dec 2026 and
+  # moved the same payload to api.afl.com.au/cfs/afl/matchChains/ (issue #362).
+  url <- paste0(AFL_CFS_API_BASE_URL, "matchChains/", match_id)
   api_response <- access_api(url)
 
   chain_list <- api_response[["matchChains"]] %||% api_response[["chains"]]

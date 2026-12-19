@@ -21,7 +21,7 @@ Three base URLs, defined in `R/constants_afl.R`:
 |----------|-------|------|
 | `AFL_API_BASE_URL` | `https://aflapi.afl.com.au/afl/v2/` | **Public** — no token. Plain `httr::GET()`. |
 | `AFL_CFS_API_BASE_URL` | `https://api.afl.com.au/cfs/afl/` | **Token** — `x-media-mis-token` header. |
-| `AFL_SAPI_BASE_URL` | `https://sapi.afl.com.au/afl/` | **Token** — `x-media-mis-token` header. |
+| `AFL_SAPI_BASE_URL` | `https://sapi.afl.com.au/afl/` | **Retired (Dec 2026)** - `matchPlays` now returns HTTP 403; chains moved to `AFL_CFS_API_BASE_URL` `matchChains/{match_id}` (issue #362). |
 | *(new, not yet a torp constant)* `https://api.afl.com.au/statspro/` | **Token** — same `x-media-mis-token` flow as CFS, same host (`api.afl.com.au`), sibling path to `/cfs/afl/`. Confirmed live 2026-08-25. See "Endpoint family: `statspro`" below. |
 
 **Live-request gotcha found confirming the `statspro` family, worth recording:** `POST .../WMCTok` with **no request body** gets Akamai's edge WAF to reject it with `411 Length Required` before it ever reaches the AFL backend — `httr::POST()` (what `get_token()` uses) always sends a `Content-Length` header even for an empty body, so torp's own R code is unaffected, but a bare `curl -X POST` (or any client that omits `Content-Length` on a bodyless POST) gets a **content-free 411**, not a 401, which reads as "wrong endpoint" rather than "malformed request." Fix for anyone reproducing this outside R: `curl -X POST ... -d ""`.
@@ -57,7 +57,7 @@ existing column changes. Verified live unless noted.
 | `matches` (fixtures) | `.fetch_fixtures_for_season_id` (`R/afl_api.R`) | `round_byes` | `matches[].round.byes` (list-col of bye-team data.frames) | Flattened to comma-separated team abbreviations. 63/207 fixtures populated (one per non-bye round). Verified. |
 | `squads` (player details) | `.parse_squad_json` (`R/afl_api.R`) | `team_id`, `team_abbreviation`, `team_nickname`, `team_team_type` | `squad.team.{id,abbreviation,nickname,teamType}` | Numeric team id + identity. `squad.team.club.*`, `squad.team.metadata.*` (social URLs), and `squad.compSeason.*` intentionally skipped (redundant/noise). Verified. |
 | `matchRoster/full` (lineups) | `.parse_match_roster` (`R/afl_api.R`) | `team_status` | `matchRoster.{home,away}Team.teamStatus` | Per-team lineup status (e.g. `FINAL_TEAM`). Verified through `get_afl_lineups()`. |
-| `matchPlays` (chains) | `get_game_chains` (`R/scraper.R`) | `homeTeamId`, `awayTeamId`, `chain_period_seconds` | top-level + `matchChains[].periodSeconds` | **Pre-existing** (done before this pass). `filter` (empty NULL query-echo) intentionally skipped. |
+| `matchChains` (chains, formerly `matchPlays`) | `get_game_chains` (`R/scraper.R`) | `homeTeamId`, `awayTeamId`, `chain_period_seconds` | top-level + `matchChains[].periodSeconds` | **Pre-existing** (done before this pass). `filter` (empty NULL query-echo) intentionally skipped. Moved from SAPI `matchPlays` to CFS `matchChains` in Dec 2026 (#362). |
 
 Naming note: `team_team_type` is the literal snake_case of `team.teamType`
 (the `team.` prefix is preserved before snake-casing, mirroring how the existing
@@ -450,10 +450,10 @@ onto chains by `(playerId, season)`. The local (default) path reads from the
 
 ---
 
-## Endpoint: `matchPlays/{match_id}`  (SAPI, token)  — CHAINS / PBP
+## Endpoint: `matchChains/{match_id}` (CFS, token) - CHAINS / PBP
 
-**URL:** `AFL_SAPI_BASE_URL + "matchPlays/" + match_id`
-**Fetched by:** `get_game_chains()` (`R/scraper.R:379`), one call per match, via `get_many_game_chains()` / `get_match_chains()`.
+**URL:** `AFL_CFS_API_BASE_URL + "matchChains/" + match_id` (moved from `AFL_SAPI_BASE_URL + "matchPlays/" + match_id`, which began returning HTTP 403 in Dec 2026; verified live 2026-12-19, issue #362)
+**Fetched by:** `get_game_chains()` (`R/scraper.R`), one call per match, via `get_many_game_chains()` / `get_match_chains()`.
 
 The core play-by-play source: each match is a list of possession **chains**,
 each chain a list of action **stats** (events) with on-ground `(x, y)`
@@ -866,7 +866,7 @@ sibling paths off `compseasons/{id}`, and whether a second/session-based auth ti
 | `playerStats/match` | `get_afl_player_stats()` | `player_stats-data` | `load_player_stats()` |
 | `fixturesAndResults/...round...` | `get_round_games()` / `get_season_games()` | (chain enumerator) | — |
 | `players` | `get_players(use_api=TRUE)` | (chain join, fallback) | — |
-| `matchPlays` | `get_match_chains()` | `chains-data`, `pbp-data`, `xg-data` | `load_chains()`, `load_pbp()`, `load_xg()` |
+| `matchChains` (formerly `matchPlays`) | `get_match_chains()` | `chains-data`, `pbp-data`, `xg-data` | `load_chains()`, `load_pbp()`, `load_xg()` |
 | `statspro/playersStats/seasons` | none yet | none yet | none yet — AFLW extended-stats source, not wired in |
 | `compseasons/{id}/ladders` | none yet | none yet | none yet — alternative to torp's own `get_afl_ladder()` computation |
 | `compseasons/{id}/rounds` | none yet | none yet | none yet — largely redundant with `matches`' embedded `round.*` |

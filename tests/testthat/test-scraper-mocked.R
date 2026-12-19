@@ -272,3 +272,82 @@ test_that("mock API response helper creates valid structure", {
 # -----------------------------------------------------------------------------
 # Data Type Validation Tests
 # -----------------------------------------------------------------------------
+
+# -----------------------------------------------------------------------------
+# get_game_chains CFS matchChains endpoint migration (issue #362)
+# -----------------------------------------------------------------------------
+
+test_that("get_game_chains hits CFS matchChains endpoint and parses schema (#362)", {
+  seen_url <- NULL
+  mock_stats <- data.frame(
+    displayOrder = c(1L, 2L),
+    description = c("Centre Bounce", "Kick"),
+    periodSeconds = c(0L, 4L),
+    playerId = c(NA_character_, "CD_I100001"),
+    teamId = c(NA_character_, "CD_T160"),
+    disposal = c(NA_character_, "effective"),
+    shotAtGoal = c(NA, FALSE),
+    behindInfo = c(NA, NA),
+    x = c(0L, 12L),
+    y = c(0L, -5L),
+    stringsAsFactors = FALSE
+  )
+  mock_chains <- data.frame(
+    teamId = "CD_T160",
+    initialState = "centreBounce",
+    finalState = "turnover",
+    period = 1L,
+    periodSeconds = 0L,
+    extraChainFlag = "ok",
+    stringsAsFactors = FALSE
+  )
+  mock_chains$stats <- list(mock_stats)
+
+  mock_resp <- list(
+    matchId = "CD_M20260140101",
+    venueWidth = 136L,
+    venueLength = 155L,
+    homeTeamDirectionQtr1 = "right",
+    homeTeamId = "CD_T160",
+    awayTeamId = "CD_T1010",
+    filter = list(teamId = NULL),
+    extraMatchScalar = "v2",
+    matchChains = mock_chains
+  )
+
+  local_mocked_bindings(
+    access_api = function(url) {
+      seen_url <<- url
+      mock_resp
+    }
+  )
+
+  out <- get_game_chains("CD_M20260140101")
+
+  expect_identical(seen_url, paste0(AFL_CFS_API_BASE_URL, "matchChains/CD_M20260140101"))
+  expect_false(grepl("sapi\\.afl\\.com\\.au|matchPlays", seen_url))
+  expect_s3_class(out, "data.table")
+  expect_equal(nrow(out), 2L)
+  expect_equal(unique(out$matchId), "CD_M20260140101")
+  expect_equal(unique(out$mp_home_team_id), "CD_T160")
+  expect_equal(unique(out$mp_away_team_id), "CD_T1010")
+  expect_equal(unique(out$chain_team_id), "CD_T160")
+  expect_equal(unique(out$chain_period_seconds), 0L)
+  expect_equal(unique(out$chain_extraChainFlag), "ok")
+  expect_equal(unique(out$mp_extraMatchScalar), "v2")
+})
+
+test_that("get_game_chains warns and returns empty data.frame when matchChains is empty", {
+  local_mocked_bindings(
+    access_api = function(url) {
+      list(matchId = "CD_M20262640101", matchChains = list())
+    }
+  )
+
+  expect_warning(
+    out <- get_game_chains("CD_M20262640101"),
+    "no chain rows"
+  )
+  expect_true(is.data.frame(out))
+  expect_equal(nrow(out), 0L)
+})
