@@ -26,3 +26,22 @@ test_that(".validate_fixture_seasons() keeps AFLW's 2018 floor", {
 test_that(".validate_fixture_seasons() gives the package's own error for NA, not an R error", {
   expect_error(.validate_fixture_seasons(c(NA, this_year)), "Invalid season")
 })
+
+test_that("load_player_details() accepts next season by name and keeps TRUE at current year (#342)", {
+  seen_seasons <- NULL
+  local_mocked_bindings(
+    .load_with_cache = function(cache_prefix, seasons, ...) {
+      seen_seasons <<- seasons
+      tibble::tibble(player_id = "CD_I1", team = "Sydney Swans", season = seasons[1])
+    }
+  )
+
+  out_next <- load_player_details(this_year + 1L)
+  expect_equal(seen_seasons, this_year + 1L)
+  expect_equal(nrow(out_next), 1L)
+
+  out_all <- load_player_details(TRUE)
+  expect_equal(max(seen_seasons), this_year)
+
+  expect_error(load_player_details(this_year + 2L), "Invalid season")
+})

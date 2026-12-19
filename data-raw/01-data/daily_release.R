@@ -817,17 +817,22 @@ update_player_details <- function(season) {
 #' @param season Current season (from get_afl_season()).
 #' @return "next_season_player_details" if anything failed (fetching the
 #'   published copy or uploading), else character(0). Never throws.
-update_next_season_player_details <- function(season) {
-  tryCatch(.update_next_season_player_details(season), error = function(e) {
-    cli::cli_alert_danger("Failed: next season's player details: {conditionMessage(e)}")
-    "next_season_player_details"
-  })
-}
-
-.update_next_season_player_details <- function(season) {
-  nxt <- as.integer(season) + 1L
-  details <- tryCatch(get_afl_player_details(nxt), error = function(e) {
-    cli::cli_inform("No {nxt} player details from the AFL API yet ({conditionMessage(e)})")
+#' Sync a single season's player details if missing or changed
+#'
+#' Shared core for [update_next_season_player_details()] (off-season next-year
+#' lookahead) and [update_current_season_player_details_if_changed()] (preseason
+#' Jan-Mar rollover after `get_afl_season()` advances on 1 Jan before Round 1
+#' games or lineups trigger a full/team_only release).
+#'
+#' @param target_season Integer season year to fetch and publish.
+#' @param failure_label Character label returned if reading/uploading fails.
+#' @param context_label Human-readable label for log lines.
+#' @return `failure_label` on error, else `character(0)`. Never throws.
+#' @keywords internal
+.sync_player_details_season <- function(target_season, failure_label, context_label) {
+  target_season <- as.integer(target_season)
+  details <- tryCatch(get_afl_player_details(target_season), error = function(e) {
+    cli::cli_inform("No {target_season} player details from the AFL API yet ({conditionMessage(e)})")
     NULL
   })
   if (is.null(details) || nrow(details) == 0) return(character(0))
@@ -836,7 +841,7 @@ update_next_season_player_details <- function(season) {
   # when some squads fail. Do not publish a partial list; the next night retries.
   n_clubs <- length(unique(details$team))
   if (n_clubs < nrow(AFL_TEAMS)) {
-    cli::cli_inform("Next season's player details ({nxt}) cover {n_clubs} of {nrow(AFL_TEAMS)} clubs; not publishing")
+    cli::cli_inform("{context_label} player details ({target_season}) cover {n_clubs} of {nrow(AFL_TEAMS)} clubs; not publishing")
     return(character(0))
   }
 
@@ -845,21 +850,61 @@ update_next_season_player_details <- function(season) {
   # cannot list the release, which would make every night look like a change.
   # A missing file reads as an empty frame, which counts as changed.
   url <- paste0("https://github.com/", get_torp_data_repo(),
-                "/releases/download/player_details-data/player_details_", nxt, ".parquet")
+                "/releases/download/player_details-data/player_details_", target_season, ".parquet")
   published <- suppressWarnings(parquet_from_url(url))
   if (.same_schedule(details, published, key)) {
-    cli::cli_inform("Next season's player details ({nxt}) unchanged: {nrow(details)} players")
+    cli::cli_inform("{context_label} player details ({target_season}) unchanged: {nrow(details)} players")
     return(character(0))
   }
 
   tryCatch({
-    save_to_release(df = details, file_name = glue::glue("player_details_{nxt}"), release_tag = "player_details-data")
-    cli::cli_inform("Saved next season's player details: player_details_{nxt} ({nrow(details)} players)")
+    save_to_release(df = details, file_name = glue::glue("player_details_{target_season}"), release_tag = "player_details-data")
+    cli::cli_inform("Saved {tolower(context_label)} player details: player_details_{target_season} ({nrow(details)} players)")
     character(0)
   }, error = function(e) {
-    cli::cli_alert_danger("Failed: next season's player details ({nxt}): {conditionMessage(e)}")
+    cli::cli_alert_danger("Failed: {tolower(context_label)} player details ({target_season}): {conditionMessage(e)}")
+    failure_label
+  })
+}
+
+update_next_season_player_details <- function(season) {
+  tryCatch(.update_next_season_player_details(season), error = function(e) {
+    cli::cli_alert_danger("Failed: next season's player details: {conditionMessage(e)}")
     "next_season_player_details"
   })
+}
+
+.update_next_season_player_details <- function(season) {
+  .sync_player_details_season(
+    target_season = as.integer(season) + 1L,
+    failure_label = "next_season_player_details",
+    context_label = "Next season's"
+  )
+}
+
+#' Sync current season's player details on otherwise-skipped nights
+#'
+#' Closes the Jan 1 to Round 1 rollover gap (#342): once `get_afl_season()`
+#' flips to the new year on 1 Jan, [update_next_season_player_details()] moves
+#' on to `season + 1`, while `has_new_games()` and `has_new_team_data()` stay
+#' FALSE until Round 1 lineups drop in mid-March. Calling this on `"none"`
+#' nights keeps the current season's club lists fresh through preseason SSP
+#' signings, jumper changes, and mid-season drafts without redundant uploads.
+#'
+#' @param season Current season (from get_afl_season()).
+#' @return "current_season_player_details" on failure, else character(0). Never throws.
+update_current_season_player_details_if_changed <- function(season) {
+  tryCatch(
+    .sync_player_details_season(
+      target_season = as.integer(season),
+      failure_label = "current_season_player_details",
+      context_label = "Current season's"
+    ),
+    error = function(e) {
+      cli::cli_alert_danger("Failed: current season's player details: {conditionMessage(e)}")
+      "current_season_player_details"
+    }
+  )
 }
 
 # Derived Data Functions ----
@@ -1253,6 +1298,9 @@ run_daily_release <- function(force = FALSE) {
     if (has_new_team_data()) {
       release_mode <- "team_only"
     } else {
+      # Keep current season's club lists fresh across Jan-Mar preseason (after
+      # get_afl_season() rolls over on 1 Jan) and quiet in-season nights (#342).
+      refit_failures <- c(refit_failures, update_current_season_player_details_if_changed(current_season))
       cli::cli_alert_info("No new games or lineup changes detected - skipping release")
       tictoc::toc(log = TRUE)
       tictoc::tic.clearlog()
