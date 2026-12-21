@@ -133,6 +133,13 @@ add_epv_vars <- function(df, reference_date = Sys.Date()) {
 #'   \code{wp_model} is a \code{torp_wp_structural} model, also adds
 #'   team-agnostic \code{wp_neutral} and exact-conserving \code{wpa_neutral}
 #'   (evaluated at \code{pred_margin = 0}).
+#' @param anchor_result Logical, default \code{TRUE}. When \code{TRUE} and
+#'   \code{label_wp} is present and non-missing on the final row of a match,
+#'   anchors that row's \code{wp_next} (and \code{wpn_next} when
+#'   \code{add_neutral = TRUE}) to the realised match outcome (\code{1},
+#'   \code{0}, or \code{0.5} in \code{team_id_mdl}'s frame) so match-ending /
+#'   after-the-siren kicks receive their true closing WPA instead of \code{0}.
+#'   Partial or live frames without \code{label_wp} fall back to \code{last(wp)}.
 #'
 #' @return A dataframe with additional win probability-related variables.
 #' @export
@@ -141,7 +148,8 @@ add_epv_vars <- function(df, reference_date = Sys.Date()) {
 add_wp_vars <- function(df,
                         wp_model = NULL,
                         threat_mode = c("epv_shift", "exact5", "board_only"),
-                        add_neutral = FALSE) {
+                        add_neutral = FALSE,
+                        anchor_result = TRUE) {
   if (!is.data.frame(df)) {
     cli::cli_abort("Input 'df' must be a data frame.")
   }
@@ -178,6 +186,7 @@ add_wp_vars <- function(df,
   }
 
   has_order <- "display_order" %in% names(pbp_final)
+  has_label_wp <- isTRUE(anchor_result) && "label_wp" %in% names(pbp_final)
   pbp_final <- pbp_final |>
     dplyr::group_by(.data$match_id) |>
     dplyr::arrange(
@@ -191,8 +200,19 @@ add_wp_vars <- function(df,
         round(pmax(0.001, pmin(0.999, .data$wp)), 5)
       },
 
-      # last row of each match gets wp_next == wp, so its wpa is 0 by construction
-      wp_next = dplyr::lead(.data$wp, default = dplyr::last(.data$wp)),
+      # Anchor the final row of each completed match to its realised outcome
+      # (label_wp in team_id_mdl's frame) when present; otherwise fall back to
+      # last(wp) for partial/live frames so its wpa is 0 by construction.
+      wp_next = dplyr::lead(.data$wp),
+      wp_next = dplyr::if_else(
+        is.na(.data$wp_next),
+        if (has_label_wp && !is.na(dplyr::last(.data$label_wp))) {
+          as.numeric(dplyr::last(.data$label_wp))
+        } else {
+          dplyr::last(.data$wp)
+        },
+        .data$wp_next
+      ),
       team_id_next = dplyr::lead(.data$team_id_mdl, default = dplyr::last(.data$team_id_mdl)),
 
       wpa = {
@@ -220,7 +240,16 @@ add_wp_vars <- function(df,
     pbp_final <- pbp_final |>
       dplyr::mutate(
         wp_neutral = pmax(0.001, pmin(0.999, .data$wp_neutral)),
-        wpn_next = dplyr::lead(.data$wp_neutral, default = dplyr::last(.data$wp_neutral)),
+        wpn_next = dplyr::lead(.data$wp_neutral),
+        wpn_next = dplyr::if_else(
+          is.na(.data$wpn_next),
+          if (has_label_wp && !is.na(dplyr::last(.data$label_wp))) {
+            as.numeric(dplyr::last(.data$label_wp))
+          } else {
+            dplyr::last(.data$wp_neutral)
+          },
+          .data$wpn_next
+        ),
         wpa_neutral = dplyr::case_when(
           .data$team_id_next == .data$team_id_mdl ~ .data$wpn_next - .data$wp_neutral,
           .data$team_id_next != .data$team_id_mdl ~ (1 - .data$wpn_next) - .data$wp_neutral,

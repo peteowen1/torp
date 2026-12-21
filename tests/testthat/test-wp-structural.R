@@ -59,6 +59,43 @@ test_that("add_wp_vars scores structural WP cleanly with exact wpa and wpa_neutr
   expect_lt(abs(sum(out$wpa_neutral * sgn) - (wpn_h[nrow(out)] - wpn_h[1L])), 1e-12)
 })
 
+test_that("add_wp_vars anchors final row of completed matches with label_wp (after-the-siren kick)", {
+  mdl <- .fake_structural_wp()
+  # Home trails by 4 with 5 seconds left (est_match_remaining = 5) and kicks
+  # a winning goal after the siren -> label_wp = 1 for Home on all rows.
+  pbp <- data.frame(
+    match_id = rep("M_SIREN", 3),
+    period = rep(4L, 3),
+    period_seconds = c(1780, 1790, 1795),
+    display_order = c(1001L, 1002L, 1003L),
+    team_id_mdl = c("A", "H", "H"),
+    home = c(0L, 1L, 1L),
+    home_points = c(70L, 70L, 70L),
+    away_points = c(74L, 74L, 74L),
+    est_match_remaining = c(20, 10, 5),
+    pred_margin = rep(0.0, 3),
+    exp_pts = c(0.1, 1.5, 3.2),
+    label_wp = c(0, 1, 1),
+    stringsAsFactors = FALSE
+  )
+
+  out <- add_wp_vars(pbp, wp_model = mdl, threat_mode = "epv_shift", add_neutral = TRUE)
+  # Final row (after-the-siren winning goal) must get substantial positive WPA = 1 - wp
+  last_row <- out[nrow(out), ]
+  expect_gt(last_row$wpa, 0.25)
+  expect_equal(last_row$wpa, 1 - last_row$wp, tolerance = 1e-12)
+  expect_equal(last_row$wpa_neutral, 1 - last_row$wp_neutral, tolerance = 1e-12)
+
+  # Telescoping in home frame reaches realised outcome (1.0) minus opening wp_home
+  sgn <- ifelse(out$home == 1L, 1, -1)
+  wp_h0 <- ifelse(out$home[1L] == 1L, out$wp[1L], 1 - out$wp[1L])
+  expect_equal(sum(out$wpa * sgn), 1.0 - wp_h0, tolerance = 1e-12)
+
+  # Opting out via anchor_result = FALSE restores 0 closing WPA
+  out_no <- add_wp_vars(pbp, wp_model = mdl, anchor_result = FALSE)
+  expect_equal(out_no$wpa[nrow(out_no)], 0, tolerance = 1e-12)
+})
+
 test_that("add_wp_vars rejects non-structural wp_model objects", {
   pbp <- data.frame(match_id = "M1", period = 1L, period_seconds = 10)
   expect_error(add_wp_vars(pbp, wp_model = list(a = 1)), "torp_wp_structural")
