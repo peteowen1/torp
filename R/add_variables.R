@@ -273,32 +273,53 @@ add_wp_vars <- function(df,
 #'
 #' This function adds shot-related variables to the input dataframe.
 #'
+#' Alongside the full shot model predictions (`clanger_prob`, `behind_prob`,
+#' `goal_prob`, `on_target_prob`, `xscore`), when `include_geo = TRUE` (the
+#' default) this also appends player-blind geometry-only columns
+#' (`clanger_prob_geo`, `behind_prob_geo`, `goal_prob_geo`, `xscore_geo`) by
+#' excluding the `s(player_id_shot)` random effect. Use `xscore_geo` for
+#' player/club goalkicking-skill residuals (`GOAE = actual - xscore_geo`) and
+#' leak-free historical shot creation, because `xscore` includes an in-sample
+#' player random effect fitted across training seasons.
+#'
 #' @param df A dataframe containing play-by-play data.
+#' @param include_geo Logical; if `TRUE` (default), also compute player-blind
+#'   geometry-only predictions (`*_geo`) via
+#'   `get_shot_result_preds(df, exclude_player = TRUE)`.
 #'
 #' @return A dataframe with additional shot-related variables.
 #' @export
 #' @importFrom dplyr mutate bind_cols
 #' @importFrom cli cli_abort
-add_shot_vars <- function(df) {
+add_shot_vars <- function(df, include_geo = TRUE) {
   # Input validation
   if (!is.data.frame(df)) {
     cli::cli_abort("Input 'df' must be a data frame.")
   }
-  
+
   if (nrow(df) == 0) {
     cli::cli_abort("Input data frame cannot be empty.")
   }
-  
-  ocat_shot_result_preds <- as.data.frame(get_shot_result_preds(df))
+
+  ocat_shot_result_preds <- as.data.frame(get_shot_result_preds(df, exclude_player = FALSE))
   colnames(ocat_shot_result_preds) <- c("clanger_prob", "behind_prob", "goal_prob")
 
-  pbp_final <- dplyr::bind_cols(df, ocat_shot_result_preds)
-
-  pbp_final <- pbp_final |>
+  pbp_final <- dplyr::bind_cols(df, ocat_shot_result_preds) |>
     dplyr::mutate(
       on_target_prob = .data$goal_prob + .data$behind_prob,
       xscore = .data$goal_prob * 6 + .data$behind_prob
-    ) |>
+    )
+
+  if (isTRUE(include_geo)) {
+    geo_preds <- as.data.frame(get_shot_result_preds(df, exclude_player = TRUE))
+    colnames(geo_preds) <- c("clanger_prob_geo", "behind_prob_geo", "goal_prob_geo")
+    pbp_final <- dplyr::bind_cols(pbp_final, geo_preds) |>
+      dplyr::mutate(
+        xscore_geo = .data$goal_prob_geo * 6 + .data$behind_prob_geo
+      )
+  }
+
+  pbp_final <- pbp_final |>
     dplyr::ungroup()
 
   return(pbp_final)
@@ -474,12 +495,18 @@ get_wp_preds <- function(df) {
 #' This function generates shot result predictions for the input data.
 #'
 #' @param df A dataframe containing play-by-play data.
+#' @param exclude_player Logical; if `TRUE`, zero out the `s(player_id_shot)`
+#'   random effect in `mgcv` GAM/BAM models to produce player-blind geometry-only
+#'   shot probabilities. Note that `discrete = FALSE` is required for `bam`
+#'   models because `mgcv::predict.bam(..., discrete = TRUE)` silently ignores
+#'   `exclude`.
 #'
-#' @return A dataframe with shot result predictions.
+#' @return A dataframe or matrix with 3-class shot result predictions
+#'   (`clanger`, `behind`, `goal`).
 #' @keywords internal
 #' @importFrom stats predict
 #' @importFrom utils data
-get_shot_result_preds <- function(df) {
+get_shot_result_preds <- function(df, exclude_player = FALSE) {
   shot_ocat_mdl <- load_model_with_fallback("shot")
 
   # mgcv must be attached (not just loaded) for GAM/BAM predict() -- its
@@ -491,6 +518,18 @@ get_shot_result_preds <- function(df) {
       cli::cli_abort("mgcv package required for shot model predictions but not available")
     }
     attachNamespace("mgcv")
+  }
+
+  if (isTRUE(exclude_player) && inherits(shot_ocat_mdl, c("gam", "bam"))) {
+    # predict.bam(discrete = TRUE) silently ignores `exclude`; force discrete = FALSE
+    # so s(player_id_shot) is genuinely zeroed out for player-blind xscore_geo.
+    smooth_labels <- vapply(shot_ocat_mdl$smooth, function(s) s$label, character(1))
+    if ("s(player_id_shot)" %in% smooth_labels) {
+      return(stats::predict(
+        shot_ocat_mdl, df, type = "response",
+        discrete = FALSE, exclude = "s(player_id_shot)"
+      ))
+    }
   }
 
   preds <- stats::predict(shot_ocat_mdl, df, type = "response")

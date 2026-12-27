@@ -288,3 +288,53 @@ test_that("get_shot_result_preds attaches mgcv for GAM models (regression)", {
   expect_false(uses_only_load,
     info = "requireNamespace alone is insufficient — mgcv must be attached for Xbd")
 })
+
+test_that("add_shot_vars and get_shot_result_preds(exclude_player = TRUE) are player-invariant", {
+  shot_mdl <- tryCatch(
+    suppressWarnings(torp:::load_model_with_fallback("shot")),
+    error = function(e) e
+  )
+  skip_if(inherits(shot_mdl, "error") || !inherits(shot_mdl, c("gam", "bam")),
+          "Shot GAM/BAM model not available")
+
+  shot_player_df <- tryCatch(
+    suppressWarnings(torp:::load_model_with_fallback("shot_player_df")),
+    error = function(e) e
+  )
+  skip_if(inherits(shot_player_df, "error") || nrow(shot_player_df) < 2,
+          "shot_player_df not available")
+
+  lvls <- levels(shot_mdl$model$player_id_shot)
+  skip_if(length(lvls) < 2, "Insufficient player levels in shot model")
+  non_other <- setdiff(lvls, "Other")
+  skip_if(length(non_other) < 2, "Need at least 2 named players")
+
+  # Construct two rows with identical shot geometry but two distinct shooters
+  one_row <- data.frame(
+    goal_x = 32,
+    abs_y = 6,
+    angle = atan2(6, 32),
+    distance = sqrt(32^2 + 6^2),
+    lag_goal_x = 45,
+    lag_y = 10,
+    play_type = factor(levels(shot_mdl$model$play_type)[1], levels = levels(shot_mdl$model$play_type)),
+    phase_of_play = factor("Set Shot", levels = levels(shot_mdl$model$phase_of_play)),
+    player_position_fac = factor(levels(shot_mdl$model$player_position_fac)[1], levels = levels(shot_mdl$model$player_position_fac)),
+    player_id_shot = factor(non_other[1], levels = lvls),
+    stringsAsFactors = FALSE
+  )
+  two_rows <- rbind(one_row, one_row)
+  two_rows$player_id_shot <- factor(non_other[1:2], levels = lvls)
+
+  geo_preds <- torp:::get_shot_result_preds(two_rows, exclude_player = TRUE)
+  expect_equal(ncol(geo_preds), 3L)
+  expect_equal(as.numeric(geo_preds[1, ]), as.numeric(geo_preds[2, ]), tolerance = 1e-12)
+
+  out <- add_shot_vars(two_rows, include_geo = TRUE)
+  expect_true(all(c("xscore", "xscore_geo", "goal_prob_geo", "behind_prob_geo", "clanger_prob_geo") %in% names(out)))
+  expect_equal(out$xscore_geo[1], out$xscore_geo[2], tolerance = 1e-12)
+  expect_true(all(out$xscore_geo >= 0 & out$xscore_geo <= 6))
+
+  out_no_geo <- add_shot_vars(two_rows, include_geo = FALSE)
+  expect_false("xscore_geo" %in% names(out_no_geo))
+})

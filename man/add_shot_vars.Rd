@@ -4,14 +4,28 @@
 \alias{add_shot_vars}
 \title{Add Shot Variables}
 \usage{
-add_shot_vars(df)
+add_shot_vars(df, include_geo = TRUE)
 }
 \arguments{
 \item{df}{A dataframe containing play-by-play data.}
+
+\item{include_geo}{Logical; if \code{TRUE} (default), also compute player-blind
+geometry-only predictions (\code{*_geo}) via
+\code{get_shot_result_preds(df, exclude_player = TRUE)}.}
 }
 \value{
 A dataframe with additional shot-related variables.
 }
 \description{
 This function adds shot-related variables to the input dataframe.
+}
+\details{
+Alongside the full shot model predictions (\code{clanger_prob}, \code{behind_prob},
+\code{goal_prob}, \code{on_target_prob}, \code{xscore}), when \code{include_geo = TRUE} (the
+default) this also appends player-blind geometry-only columns
+(\code{clanger_prob_geo}, \code{behind_prob_geo}, \code{goal_prob_geo}, \code{xscore_geo}) by
+excluding the \code{s(player_id_shot)} random effect. Use \code{xscore_geo} for
+player/club goalkicking-skill residuals (\code{GOAE = actual - xscore_geo}) and
+leak-free historical shot creation, because \code{xscore} includes an in-sample
+player random effect fitted across training seasons.
 }
