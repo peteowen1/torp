@@ -4,13 +4,20 @@
 \alias{get_shot_result_preds}
 \title{Get Shot Result Predictions}
 \usage{
-get_shot_result_preds(df)
+get_shot_result_preds(df, exclude_player = FALSE)
 }
 \arguments{
 \item{df}{A dataframe containing play-by-play data.}
+
+\item{exclude_player}{Logical; if \code{TRUE}, zero out the \code{s(player_id_shot)}
+random effect in \code{mgcv} GAM/BAM models to produce player-blind geometry-only
+shot probabilities. Note that \code{discrete = FALSE} is required for \code{bam}
+models because \code{mgcv::predict.bam(..., discrete = TRUE)} silently ignores
+\code{exclude}.}
 }
 \value{
-A dataframe with shot result predictions.
+A dataframe or matrix with 3-class shot result predictions
+(\code{clanger}, \code{behind}, \code{goal}).
 }
 \description{
 This function generates shot result predictions for the input data.

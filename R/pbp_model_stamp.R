@@ -105,7 +105,7 @@ PBP_MODEL_UNSTAMPED <- "unstamped"
     clean_pbp() |>
     clean_model_data_epv() |>
     clean_shots_data() |>
-    add_shot_vars() |>
+    add_shot_vars(chains = chains) |>
     add_epv_vars() |>
     clean_model_data_wp() |>
     add_wp_vars()
