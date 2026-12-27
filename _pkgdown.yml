@@ -76,6 +76,12 @@ reference:
       - train_wp_structural
       - predict_wp_structural
       - add_shot_vars
+      - prepare_shot_v2_features
+      - fit_shot_physics_2d
+      - predict_shot_physics_2d
+      - compute_causal_kicker_skills
+      - train_shot_model_v2
+      - predict_shot_model_v2
       - add_weather_to_preds
       - format_predictions_blog
       - xg_to_blog_lookup

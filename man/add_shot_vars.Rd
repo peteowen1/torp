@@ -10,7 +10,7 @@ add_shot_vars(df, include_geo = TRUE)
 \item{df}{A dataframe containing play-by-play data.}
 
 \item{include_geo}{Logical; if \code{TRUE} (default), also compute player-blind
-geometry-only predictions (\code{*_geo}) via
+geometry-only predictions (\verb{*_geo}) via
 \code{get_shot_result_preds(df, exclude_player = TRUE)}.}
 }
 \value{

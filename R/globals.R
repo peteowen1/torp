@@ -597,3 +597,27 @@ utils::globalVariables(c(
   "conv_luck_diff", "ridge_margin", "ridge_fast_diff", "ridge_resid",
   "epr_psr_diff", "actual_margin", "gam_pred_win_oof"
 ))
+
+# Dual-track Shot Model v2 (R/shot_model_v2.R)
+utils::globalVariables(c(
+  "utc_ts", "player_prior_actions_match", "player_prior_shots_match",
+  "player_prior_goals_match", "player_prior_behinds_match", "team_prior_shots_match",
+  "_is_s", "_is_g", "_is_b", "_is_new_row", "_orig_new_idx",
+  "is_roof_num", "eff_wind", "eff_precip", "eff_log_precip", "eff_is_rain",
+  "eff_humidity", "eff_temp", "experience_yrs", "debut_year", "bmi",
+  "weight_kg", "height_cm", "venue_width", "goal_x_near", "y_signed",
+  "abs_y_clean", "dist_center", "log_dist", "goal_angle", "total_score_angle",
+  "behind_angle", "goal_to_score_angle_ratio", "center_angle",
+  "signed_center_angle", "eff_goal_width", "dist_x_angle", "near_post_dist",
+  "far_post_dist", "is_extreme_range", "is_goal_square", "is_set_shot",
+  "dist_x_wind", "dist_x_rain", "ss_x_dist", "ss_x_angle", "open_x_sp5",
+  "open_x_cont", "speed5", "n_cont_5s", "is_play_on_ss", "is_long_delay_ss",
+  "dt_prev1", "is_finals", "abs_points_diff", "is_q4_close", "is_late_qtr",
+  "y_cls", "pts", "prev1_desc", "prev2_desc", "prev1_sec", "prev2_sec",
+  "prev1_x", "prev1_y", "prev1_pid", "prev1_tid", "chain_len_prior",
+  "chain_start_sec", "is_cont_ev", "is_spoil_ev", "is_bounce_ev", "is_hb_ev",
+  "is_kick_ev", "had_bounce_chain", "n_hb_chain", "n_kick_chain",
+  "n_events_3s", "n_events_5s", "had_spoil_5s", "opp_touch_5s",
+  "ta_p0", "ta_p1", "ta_p2", "ta_xsc", "irls_x_dist", "irls_x_ss",
+  "kf_x_snr", "irls_re_goal_mu", "kf_goal_mu", "kf_goal_sd"
+))
