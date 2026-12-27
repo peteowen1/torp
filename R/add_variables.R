@@ -328,7 +328,28 @@ add_shot_vars <- function(df,
         df, chains = chains, weather = weather,
         player_details = player_details, shots_only = FALSE
       )
-      pr <- predict_shot_model_v2(mdl_v2, feats, causal_history = causal_history)
+      if (!is.null(causal_history) && "shot_row" %in% names(df)) {
+        shot_idx <- which(!is.na(df$shot_row) & df$shot_row == 1)
+        non_idx  <- setdiff(seq_len(nrow(df)), shot_idx)
+        pr <- data.table::data.table(
+          clanger_prob_geo = numeric(nrow(df)), behind_prob_geo = numeric(nrow(df)),
+          goal_prob_geo = numeric(nrow(df)), xscore_geo = numeric(nrow(df)),
+          clanger_prob_full = numeric(nrow(df)), behind_prob_full = numeric(nrow(df)),
+          goal_prob_full = numeric(nrow(df)), xscore_full = numeric(nrow(df)),
+          kicker_skill_goal = numeric(nrow(df)), kicker_skill_sd = numeric(nrow(df)),
+          player_n_shots_prior = numeric(nrow(df))
+        )
+        if (length(shot_idx) > 0L) {
+          pr_s <- predict_shot_model_v2(mdl_v2, feats[shot_idx], causal_history = causal_history)
+          for (nm in names(pr)) pr[[nm]][shot_idx] <- pr_s[[nm]]
+        }
+        if (length(non_idx) > 0L) {
+          pr_n <- predict_shot_model_v2(mdl_v2, feats[non_idx], causal_history = NULL)
+          for (nm in names(pr)) pr[[nm]][non_idx] <- pr_n[[nm]]
+        }
+      } else {
+        pr <- predict_shot_model_v2(mdl_v2, feats, causal_history = causal_history)
+      }
       out_cols <- data.frame(
         clanger_prob         = pr$clanger_prob_full,
         behind_prob          = pr$behind_prob_full,
