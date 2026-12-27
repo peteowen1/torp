@@ -1,14 +1,14 @@
-shas3 <- c(ep = strrep("a", 64), wp = strrep("b", 64), wp_calibration = strrep("c", 64))
+shas2 <- c(ep = strrep("a", 64), wp_structural = strrep("b", 64))
 
 test_that("model id is deterministic, 12 characters, and NA when a sha is missing", {
-  id <- torp:::.pbp_model_id_from_shas(shas3)
+  id <- torp:::.pbp_model_id_from_shas(shas2)
   expect_type(id, "character")
   expect_equal(nchar(id), 12L)
-  expect_identical(id, torp:::.pbp_model_id_from_shas(rev(shas3)))          # input order does not matter
-  expect_identical(id, torp:::.pbp_model_id_from_shas(toupper(shas3)))      # case does not matter
-  expect_false(identical(id, torp:::.pbp_model_id_from_shas(replace(shas3, "wp", strrep("d", 64)))))
-  expect_true(is.na(torp:::.pbp_model_id_from_shas(replace(shas3, "wp_calibration", NA))))
-  expect_true(is.na(torp:::.pbp_model_id_from_shas(shas3[c("ep", "wp")])))
+  expect_identical(id, torp:::.pbp_model_id_from_shas(rev(shas2)))          # input order does not matter
+  expect_identical(id, torp:::.pbp_model_id_from_shas(toupper(shas2)))      # case does not matter
+  expect_false(identical(id, torp:::.pbp_model_id_from_shas(replace(shas2, "wp_structural", strrep("d", 64)))))
+  expect_true(is.na(torp:::.pbp_model_id_from_shas(replace(shas2, "wp_structural", NA))))
+  expect_true(is.na(torp:::.pbp_model_id_from_shas(shas2["ep"])))
 })
 
 test_that("the loaded id hashes the cached files, and is NA when a model did not load", {
@@ -19,8 +19,8 @@ test_that("the loaded id hashes the cached files, and is NA when a model did not
   names(shas) <- names(torp:::PBP_MODEL_FILES)
   expect_identical(torp:::.loaded_pbp_model_id(dir, load = all_loaded), torp:::.pbp_model_id_from_shas(shas))
 
-  no_calib <- function(m) if (m == "wp_calibration") NULL else list(m)
-  expect_true(is.na(torp:::.loaded_pbp_model_id(dir, load = no_calib)))
+  no_wp <- function(m) if (m == "wp_structural") NULL else list(m)
+  expect_true(is.na(torp:::.loaded_pbp_model_id(dir, load = no_wp)))
 
   unlink(file.path(dir, "ep_model.rds"))
   expect_true(is.na(torp:::.loaded_pbp_model_id(dir, load = all_loaded)))
@@ -28,12 +28,11 @@ test_that("the loaded id hashes the cached files, and is NA when a model did not
 
 test_that("the current id comes from the manifest, and a bad manifest errors rather than reading as stale", {
   man <- list(artifacts = list(
-    ep_model.rds = list(sha256 = shas3[["ep"]]),
-    wp_model.rds = list(sha256 = shas3[["wp"]]),
-    wp_calibration.rds = list(sha256 = shas3[["wp_calibration"]])))
-  expect_identical(torp:::.current_pbp_model_id(man), torp:::.pbp_model_id_from_shas(shas3))
-  man$artifacts$wp_calibration.rds <- NULL
-  expect_error(torp:::.current_pbp_model_id(man), "wp_calibration")
+    ep_model.rds = list(sha256 = shas2[["ep"]]),
+    wp_structural_mdl.rds = list(sha256 = shas2[["wp_structural"]])))
+  expect_identical(torp:::.current_pbp_model_id(man), torp:::.pbp_model_id_from_shas(shas2))
+  man$artifacts$wp_structural_mdl.rds <- NULL
+  expect_error(torp:::.current_pbp_model_id(man), "wp_structural")
   expect_error(torp:::.current_pbp_model_id(list()), "no artifacts")
 })
 
@@ -100,19 +99,28 @@ test_that("the report never fails on stale seasons, and fails only when the chec
   expect_identical(suppressMessages(torp:::.report_stale_pbp_models(2026L, stamps = list())), "pbp_model_check")
 })
 
-test_that(".score_pbp runs the seven steps in order and stamps only when asked", {
+test_that(".score_pbp runs the dual-track EP/WP steps in order and stamps only when asked", {
   steps <- c("clean_pbp", "clean_model_data_epv", "clean_shots_data", "add_shot_vars",
-             "add_epv_vars", "clean_model_data_wp", "add_wp_vars")
+             "add_epv_vars", "clean_model_data_wp", ".attach_wp_prematch_margin", "add_wp_vars")
   mk <- function(nm) function(df, ...) { attr(df, "trail") <- c(attr(df, "trail"), nm); df }
-  local_mocked_bindings(clean_pbp = mk("clean_pbp"), clean_model_data_epv = mk("clean_model_data_epv"),
+  wp_args <- NULL
+  local_mocked_bindings(.load_shot_v2_context = function(...) list(weather = NULL, player_details = NULL),
+                        clean_pbp = mk("clean_pbp"), clean_model_data_epv = mk("clean_model_data_epv"),
                         clean_shots_data = mk("clean_shots_data"), add_shot_vars = mk("add_shot_vars"),
                         add_epv_vars = mk("add_epv_vars"), clean_model_data_wp = mk("clean_model_data_wp"),
-                        add_wp_vars = mk("add_wp_vars"),
+                        .attach_wp_prematch_margin = mk(".attach_wp_prematch_margin"),
+                        add_wp_vars = function(df, ...) {
+                          wp_args <<- list(...)
+                          attr(df, "trail") <- c(attr(df, "trail"), "add_wp_vars")
+                          df
+                        },
                         .stamp_pbp_models = function(pbp, id = NULL) { pbp$pbp_model_id <- "test-id"; pbp },
                         .package = "torp")
   x <- data.frame(a = 1:3)
   s <- .score_pbp(x)
   expect_identical(attr(s, "trail"), steps)
+  expect_identical(wp_args$wp_model, "structural")
+  expect_true(isTRUE(wp_args$add_neutral))
   expect_identical(s$pbp_model_id, rep("test-id", 3))
   u <- .score_pbp(x, stamp = FALSE)
   expect_identical(attr(u, "trail"), steps)

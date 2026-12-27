@@ -1518,25 +1518,30 @@ predict_shot_model_v2 <- function(model, newdata, causal_history = NULL) {
   dt_new <- data.table::as.data.table(newdata)
   p_geo <- .predict_track_a_core(model$track_a, dt_new, model$enc_a)
 
-  if (!is.null(causal_history) && is.data.frame(causal_history) && nrow(causal_history) > 0L) {
-    # Combine strictly prior history + newdata, score Track A on both, run causal engine, slice newdata rows
+  if (!is.null(causal_history) && is.data.frame(causal_history)) {
+    # Combine strictly prior history (may be 0-row for cold-start first season) + newdata,
+    # score Track A on both, run causal engine round-by-round, and slice newdata rows.
     dt_hist <- data.table::as.data.table(causal_history)
     n_h <- nrow(dt_hist)
     n_n <- nrow(dt_new)
-    common_cols <- intersect(names(dt_hist), names(dt_new))
-    dt_comb <- data.table::rbindlist(list(
-      dt_hist[, common_cols, with = FALSE],
-      dt_new[, common_cols, with = FALSE]
-    ), use.names = TRUE, fill = TRUE)
+    if (n_h > 0L) {
+      common_cols <- intersect(names(dt_hist), names(dt_new))
+      dt_comb <- data.table::rbindlist(list(
+        dt_hist[, common_cols, with = FALSE],
+        dt_new[, common_cols, with = FALSE]
+      ), use.names = TRUE, fill = TRUE)
+      p_geo_hist <- .predict_track_a_core(model$track_a, dt_hist, model$enc_a)
+      p_geo_comb <- rbind(p_geo_hist, p_geo)
+    } else {
+      dt_comb <- data.table::copy(dt_new)
+      p_geo_comb <- p_geo
+    }
     dt_comb[, `_is_new_row` := c(rep(FALSE, n_h), rep(TRUE, n_n))]
     dt_comb[, `_orig_new_idx` := c(rep(NA_integer_, n_h), seq_len(n_n))]
     if (!"y_cls" %in% names(dt_comb)) dt_comb[, y_cls := 0L]
     if (!"pts" %in% names(dt_comb))   dt_comb[, pts := 0]
     dt_comb[is.na(y_cls), y_cls := 0L]
     dt_comb[is.na(pts), pts := 0]
-
-    p_geo_hist <- .predict_track_a_core(model$track_a, dt_hist, model$enc_a)
-    p_geo_comb <- rbind(p_geo_hist, p_geo)
 
     ord <- order(dt_comb$utc_ts, dt_comb$match_id, dt_comb$period, dt_comb$display_order)
     dt_comb <- dt_comb[ord]

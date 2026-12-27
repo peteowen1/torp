@@ -60,17 +60,46 @@ f_new <- function(s) file.path(out_dir, sprintf("pbp_data_%d_all.parquet", s))
 key <- c("match_id", "display_order")
 
 if (!publish) {
+  seasons <- sort(unique(seasons))
+  weather_all <- tryCatch(load_weather(), error = function(e) NULL)
+  pd_all <- tryCatch(load_player_details(seasons = seasons), error = function(e) NULL)
+  # Accumulate strictly prior-season prepared shot features when rebuilding from
+  # AFL_MIN_SEASON forward so shot_v2 Track B remains 100% causally ordered.
+  causal_hist <- if (min(seasons) <= AFL_MIN_SEASON) data.frame() else NULL
   for (s in seasons) {
     if (!file.exists(f_new(s))) {
       t0 <- Sys.time()
       chains <- load_chains(seasons = s, rounds = TRUE)
       stopifnot(nrow(chains) > 0)
-      pbp <- .score_pbp(chains)
+      pbp <- .score_pbp(
+        chains,
+        causal_history = causal_hist,
+        weather = weather_all,
+        player_details = pd_all
+      )
       stopifnot(identical(unique(pbp$pbp_model_id), cur_id))
       arrow::write_parquet(pbp, paste0(f_new(s), ".tmp"))
       file.rename(paste0(f_new(s), ".tmp"), f_new(s))  # a killed run leaves no half file
       say(s, ": scored ", nrow(pbp), " rows in ", round(as.numeric(difftime(Sys.time(), t0, units = "mins")), 1), " min")
+      if (!is.null(causal_hist)) {
+        sf <- prepare_shot_v2_features(
+          pbp, chains = chains, weather = weather_all,
+          player_details = pd_all, shots_only = TRUE
+        )
+        causal_hist <- if (nrow(causal_hist) == 0L) sf else data.table::rbindlist(list(causal_hist, sf), use.names = TRUE, fill = TRUE)
+        rm(sf)
+      }
       rm(chains, pbp); gc()
+    } else if (!is.null(causal_hist)) {
+      # Keep causal shot history aligned even when an earlier season was cached on disk
+      chains <- load_chains(seasons = s, rounds = TRUE)
+      pbp_c <- arrow::read_parquet(f_new(s))
+      sf <- prepare_shot_v2_features(
+        pbp_c, chains = chains, weather = weather_all,
+        player_details = pd_all, shots_only = TRUE
+      )
+      causal_hist <- if (nrow(causal_hist) == 0L) sf else data.table::rbindlist(list(causal_hist, sf), use.names = TRUE, fill = TRUE)
+      rm(chains, pbp_c, sf); gc()
     }
     new <- as.data.table(arrow::read_parquet(f_new(s)))
     # A file left in the dir by an earlier run may be on older models.
@@ -141,7 +170,8 @@ Backups of the previously published files: ", bak)
 chart_cols <- c("match_id", "season", "round_number", "period", "period_seconds",
   "total_seconds", "display_order", "home_team_name", "away_team_name", "team", "home",
   "pos_team_points", "opp_team_points", "points_diff", "home_points", "away_points",
-  "exp_pts", "delta_epv", "wp", "wpa", "description", "player_name", "play_type",
+  "pred_margin", "exp_pts", "delta_epv", "wp", "wpa", "wp_neutral", "wpa_neutral",
+  "xscore", "xscore_geo", "description", "player_name", "play_type",
   "shot_row", "points_shot")
 tryCatch({
   for (s in seasons) {
