@@ -9,21 +9,19 @@
 # `pos_lead_prob`), so the two are fingerprinted together.
 #
 # Each PBP row now carries `pbp_model_id`: a short hash of the sha256s of the
-# EP model, WP model and WP calibration files the build actually loaded. A
-# small `pbp_model_stamps.json` on the pbp-data release lists the distinct ids
-# per season, so the nightly can tell a stale season without downloading it.
+# EP model and structural WP model files the build actually loaded. A small
+# `pbp_model_stamps.json` on the pbp-data release lists the distinct ids per
+# season, so the nightly can tell a stale season without downloading it.
 
-PBP_MODEL_FILES <- c(ep = "ep_model.rds", wp = "wp_model.rds",
-                     wp_calibration = "wp_calibration.rds")
+PBP_MODEL_FILES <- c(ep = "ep_model.rds", wp_structural = "wp_structural_mdl.rds")
 PBP_MODEL_STAMPS_ASSET <- "pbp_model_stamps.json"
 # Rows written before stamping existed, or by a build that could not say which
 # models it loaded.
 PBP_MODEL_UNSTAMPED <- "unstamped"
 
-#' Fingerprint of an EP / WP / WP-calibration model set
+#' Fingerprint of an EP / structural-WP model set
 #'
-#' @param shas Named character vector of sha256s, names `ep`, `wp`,
-#'   `wp_calibration`.
+#' @param shas Named character vector of sha256s, names `ep`, `wp_structural`.
 #' @return 12-character id, or `NA` when any sha is missing.
 #' @keywords internal
 .pbp_model_id_from_shas <- function(shas) {
@@ -87,6 +85,105 @@ PBP_MODEL_UNSTAMPED <- "unstamped"
   id
 }
 
+#' Attach honest pre-match `pred_margin` onto play-by-play for structural WP
+#'
+#' Uses honest `backfill_predictions_<season>` for seasons prior to
+#' `LIVE_LOCK_FIRST_SEASON` and live-locked [load_predictions()] for seasons
+#' from `LIVE_LOCK_FIRST_SEASON` onward (matching `torpmodels` training).
+#' Never drops rows: warm-up matches (e.g. 2021 or early 2022) without a
+#' pre-match prediction receive `NA_real_` and are scored at team-neutral
+#' `pred_margin = 0` inside [predict_wp_structural()].
+#'
+#' @param pbp Play-by-play data frame containing `match_id`.
+#' @return `pbp` with numeric `pred_margin` column.
+#' @keywords internal
+.attach_wp_prematch_margin <- function(pbp) {
+  if (!"match_id" %in% names(pbp) || nrow(pbp) == 0L) return(pbp)
+  if ("pred_margin" %in% names(pbp) && any(!is.na(pbp$pred_margin))) return(pbp)
+
+  mids <- as.character(pbp$match_id)
+  seasons <- if ("season" %in% names(pbp)) {
+    suppressWarnings(as.integer(pbp$season))
+  } else {
+    suppressWarnings(as.integer(substr(mids, 5L, 8L)))
+  }
+  seasons <- sort(unique(seasons[!is.na(seasons)]))
+  bf_seasons <- seasons[seasons < LIVE_LOCK_FIRST_SEASON]
+  live_seasons <- seasons[seasons >= LIVE_LOCK_FIRST_SEASON]
+
+  parts <- list()
+  if (length(bf_seasons) > 0L) {
+    bf <- tryCatch(
+      .load_honest_backfill_predictions(columns = c("match_id", "pred_margin")),
+      error = function(e) {
+        cli::cli_alert_warning("Honest backfill predictions unavailable for WP ({conditionMessage(e)}); scoring pre-{LIVE_LOCK_FIRST_SEASON} matches neutrally.")
+        NULL
+      }
+    )
+    if (!is.null(bf) && nrow(bf) > 0L) {
+      parts$bf <- data.frame(
+        match_id = as.character(bf$match_id),
+        pred_margin = as.numeric(bf$pred_margin),
+        stringsAsFactors = FALSE
+      )
+    }
+  }
+  if (length(live_seasons) > 0L) {
+    lp <- tryCatch(
+      load_predictions(seasons = live_seasons, rounds = TRUE, columns = c("match_id", "pred_margin")),
+      error = function(e) {
+        cli::cli_alert_warning("Live predictions unavailable for WP ({conditionMessage(e)}); scoring {paste(live_seasons, collapse = ',')} matches neutrally.")
+        NULL
+      }
+    )
+    if (!is.null(lp) && nrow(lp) > 0L) {
+      parts$live <- data.frame(
+        match_id = as.character(lp$match_id),
+        pred_margin = as.numeric(lp$pred_margin),
+        stringsAsFactors = FALSE
+      )
+    }
+  }
+
+  if (length(parts) == 0L) {
+    pbp$pred_margin <- rep(NA_real_, nrow(pbp))
+    return(pbp)
+  }
+  mp <- do.call(rbind, parts)
+  mp <- mp[!is.na(mp$match_id) & !is.na(mp$pred_margin), , drop = FALSE]
+  mp <- mp[!duplicated(mp$match_id), , drop = FALSE]
+  pbp$pred_margin <- mp$pred_margin[match(mids, mp$match_id)]
+  pbp
+}
+
+#' Best-effort loader for shot_v2 match weather and player bio context
+#'
+#' Never fails a build when offline or in mocked unit tests.
+#' @param chains Chains data frame (used only to extract seasons for player details).
+#' @param weather Optional pre-loaded weather data frame.
+#' @param player_details Optional pre-loaded player details data frame.
+#' @return List with `weather` and `player_details` (each data frame or `NULL`).
+#' @keywords internal
+.load_shot_v2_context <- function(chains, weather = NULL, player_details = NULL) {
+  if (is.null(weather)) {
+    weather <- tryCatch(load_weather(), error = function(e) NULL)
+  }
+  if (is.null(player_details)) {
+    seasons <- if ("season" %in% names(chains)) {
+      suppressWarnings(as.integer(chains$season))
+    } else if ("match_id" %in% names(chains)) {
+      suppressWarnings(as.integer(substr(as.character(chains$match_id), 5L, 8L)))
+    } else {
+      integer(0)
+    }
+    seasons <- sort(unique(seasons[!is.na(seasons)]))
+    if (length(seasons) > 0L) {
+      player_details <- tryCatch(load_player_details(seasons = seasons), error = function(e) NULL)
+    }
+  }
+  list(weather = weather, player_details = player_details)
+}
+
 #' Score chains into play-by-play: the one EP / WP scoring chain
 #'
 #' Every release path (the nightly `update_season_pbp()`, the since-deleted
@@ -98,17 +195,29 @@ PBP_MODEL_UNSTAMPED <- "unstamped"
 #' @param chains Possession chains (`load_chains()` / `get_match_chains()`).
 #' @param stamp Add `pbp_model_id` via [.stamp_pbp_models()]. `TRUE` for
 #'   anything published; [get_player_game_ratings()] passes `FALSE`.
+#' @param causal_history Optional prior-season prepared shot history passed to
+#'   [add_shot_vars()] for strictly causal multi-season historical rebuilds.
+#' @param weather,player_details Optional pre-loaded weather / player details
+#'   frames for [add_shot_vars()]; auto-loaded best-effort when `NULL`.
 #' @return Scored play-by-play.
 #' @keywords internal
-.score_pbp <- function(chains, stamp = TRUE) {
+.score_pbp <- function(chains, stamp = TRUE, causal_history = NULL,
+                       weather = NULL, player_details = NULL) {
+  ctx <- .load_shot_v2_context(chains, weather = weather, player_details = player_details)
   pbp <- chains |>
     clean_pbp() |>
     clean_model_data_epv() |>
     clean_shots_data() |>
-    add_shot_vars(chains = chains) |>
+    add_shot_vars(
+      chains = chains,
+      weather = ctx$weather,
+      player_details = ctx$player_details,
+      causal_history = causal_history
+    ) |>
     add_epv_vars() |>
     clean_model_data_wp() |>
-    add_wp_vars()
+    .attach_wp_prematch_margin() |>
+    add_wp_vars(wp_model = "structural", add_neutral = TRUE)
   if (isTRUE(stamp)) pbp <- .stamp_pbp_models(pbp)
   pbp
 }

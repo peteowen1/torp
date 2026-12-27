@@ -100,3 +100,90 @@ test_that("add_wp_vars rejects non-structural wp_model objects", {
   pbp <- data.frame(match_id = "M1", period = 1L, period_seconds = 10)
   expect_error(add_wp_vars(pbp, wp_model = list(a = 1)), "torp_wp_structural")
 })
+
+test_that("predict_wp_structural gracefully falls back to neutral pred_margin = 0 on partial NAs", {
+  mdl <- .fake_structural_wp()
+  pbp <- data.frame(
+    match_id = c("M1", "M1"),
+    period = c(2L, 2L),
+    est_match_remaining = c(2400, 2400),
+    home = c(1L, 1L),
+    home_points = c(50L, 50L),
+    away_points = c(50L, 50L),
+    pred_margin = c(20, NA_real_),
+    exp_pts = c(0, 0),
+    stringsAsFactors = FALSE
+  )
+
+  p_full <- suppressMessages(predict_wp_structural(mdl, pbp, threat_mode = "epv_shift", team_agnostic = FALSE))
+  p_neut <- predict_wp_structural(mdl, pbp, threat_mode = "epv_shift", team_agnostic = TRUE)
+  expect_false(anyNA(p_full))
+  expect_gt(p_full[1], p_neut[1])
+  expect_equal(p_full[2], p_neut[2], tolerance = 1e-12)
+})
+
+test_that("add_wp_vars supports wp_model = 'structural', auto-dispatch on structural 'wp', and warns when add_neutral is used with legacy WP", {
+  mdl <- .fake_structural_wp()
+  pbp <- data.frame(
+    match_id = rep("M1", 3),
+    period = rep(2L, 3),
+    period_seconds = c(100, 110, 120),
+    display_order = 1:3,
+    team_id_mdl = c("H", "A", "H"),
+    home = c(1L, 0L, 1L),
+    home_points = c(30L, 30L, 36L),
+    away_points = c(30L, 30L, 30L),
+    est_match_remaining = c(3000, 2990, 2980),
+    pred_margin = rep(15.0, 3),
+    exp_pts = c(0.5, 0.2, 0.8),
+    stringsAsFactors = FALSE
+  )
+
+  # (a) wp_model = "structural" loads "wp_structural" via load_model_with_fallback
+  testthat::local_mocked_bindings(
+    load_model_with_fallback = function(model_name) {
+      if (identical(model_name, "wp_structural")) return(mdl)
+      stop("unexpected model_name: ", model_name)
+    },
+    .package = "torp"
+  )
+  out_s <- add_wp_vars(pbp, wp_model = "structural", add_neutral = TRUE)
+  expect_true(all(c("wp", "wpa", "wp_neutral", "wpa_neutral") %in% names(out_s)))
+  expect_false(isTRUE(all.equal(out_s$wp, out_s$wp_neutral)))
+
+  # (b) wp_model = NULL auto-dispatches when "wp" is a torp_wp_structural object
+  testthat::local_mocked_bindings(
+    load_model_with_fallback = function(model_name) {
+      if (identical(model_name, "wp")) return(mdl)
+      stop("unexpected model_name: ", model_name)
+    },
+    .package = "torp"
+  )
+  out_auto <- add_wp_vars(pbp, wp_model = NULL, add_neutral = TRUE)
+  expect_equal(out_auto$wp, out_s$wp, tolerance = 1e-12)
+  expect_equal(out_auto$wp_neutral, out_s$wp_neutral, tolerance = 1e-12)
+
+  # (c) get_wp_preds() dispatches cleanly when "wp" is torp_wp_structural
+  gp <- torp:::get_wp_preds(pbp)
+  expect_equal(gp$wp, predict_wp_structural(mdl, pbp, threat_mode = "epv_shift", team_agnostic = FALSE))
+
+  # (d) missing pred_margin falls back to team_agnostic = TRUE with warning
+  pbp_nopm <- pbp[, setdiff(names(pbp), "pred_margin")]
+  expect_warning(
+    out_nopm <- add_wp_vars(pbp_nopm, wp_model = mdl, add_neutral = TRUE),
+    "pred_margin"
+  )
+  expect_equal(out_nopm$wp, out_nopm$wp_neutral, tolerance = 1e-12)
+
+  # (e) legacy WP + add_neutral = TRUE warns instead of silently ignoring
+  testthat::local_mocked_bindings(
+    load_model_with_fallback = function(model_name) list(legacy = TRUE),
+    get_wp_preds = function(df) data.frame(wp = rep(0.5, nrow(df))),
+    .package = "torp"
+  )
+  expect_warning(
+    out_leg <- add_wp_vars(pbp, wp_model = NULL, add_neutral = TRUE),
+    "add_neutral = TRUE"
+  )
+  expect_false("wp_neutral" %in% names(out_leg))
+})

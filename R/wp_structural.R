@@ -403,6 +403,13 @@ predict_wp_structural <- function(wp_model,
   per <- as.numeric(dt$period)
   hhb <- as.integer(dt$home == 1L)
   pm <- if (isTRUE(team_agnostic)) rep(0, nrow(dt)) else as.numeric(dt$pred_margin)
+  if (!isTRUE(team_agnostic)) {
+    n_na_pm <- sum(is.na(pm))
+    if (n_na_pm > 0L) {
+      cli::cli_alert_warning("{n_na_pm} row{?s} with NA pred_margin scored at team-neutral pred_margin = 0.")
+      pm[is.na(pm)] <- 0
+    }
+  }
   sgn <- data.table::fifelse(hhb == 1L, 1, -1)
 
   eval_H <- function(m_vec) {

@@ -8,25 +8,37 @@ add_wp_vars(
   df,
   wp_model = NULL,
   threat_mode = c("epv_shift", "exact5", "board_only"),
-  add_neutral = FALSE
+  add_neutral = FALSE,
+  anchor_result = TRUE
 )
 }
 \arguments{
 \item{df}{A dataframe containing play-by-play data.}
 
 \item{wp_model}{Optional \code{torp_wp_structural} object returned by
-\code{\link{train_wp_structural}}. When \code{NULL} (default), uses
-\code{get_wp_preds(df)}.}
+\code{\link{train_wp_structural}}, or the string \code{"structural"} to
+load the published \code{wp_structural} model from \code{torpmodels}. When
+\code{NULL} (default), loads the default \code{"wp"} model via
+\code{load_model_with_fallback("wp")} (using \code{get_wp_preds(df)} for
+legacy XGBoost, or auto-dispatching to structural WP if \code{"wp"} is a
+\code{torp_wp_structural} object).}
 
 \item{threat_mode}{How live ball threat enters when \code{wp_model} is a
 \code{torp_wp_structural} model: \code{"epv_shift"} (default),
-\code{"exact5"}, or \code{"board_only"}. Ignored when \code{wp_model} is
-\code{NULL}.}
+\code{"exact5"}, or \code{"board_only"}. Ignored for legacy XGBoost WP.}
 
-\item{add_neutral}{Logical, default \code{FALSE}. When \code{TRUE} and
-\code{wp_model} is a \code{torp_wp_structural} model, also adds
-team-agnostic \code{wp_neutral} and exact-conserving \code{wpa_neutral}
-(evaluated at \code{pred_margin = 0}).}
+\item{add_neutral}{Logical, default \code{FALSE}. When \code{TRUE} and using
+a \code{torp_wp_structural} model, also adds team-agnostic
+\code{wp_neutral} and exact-conserving \code{wpa_neutral} (evaluated at
+\code{pred_margin = 0}). Warns and skips when used with legacy XGBoost WP.}
+
+\item{anchor_result}{Logical, default \code{TRUE}. When \code{TRUE} and
+\code{label_wp} is present and non-missing on the final row of a match,
+anchors that row's \code{wp_next} (and \code{wpn_next} when
+\code{add_neutral = TRUE}) to the realised match outcome (\code{1},
+\code{0}, or \code{0.5} in \code{team_id_mdl}'s frame) so match-ending /
+after-the-siren kicks receive their true closing WPA instead of \code{0}.
+Partial or live frames without \code{label_wp} fall back to \code{last(wp)}.}
 }
 \value{
 A dataframe with additional win probability-related variables.
