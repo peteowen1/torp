@@ -631,3 +631,21 @@ utils::globalVariables(c(
   "irls_mu", "irls_sd", "kf_mu", "ewma_fast", "n_prior",
   "round_goae", "round_shots", "cum_goae", "cum_shots"
 ))
+
+# Shot Model v2 pre-match lineup finishing & xscore_geo att/def (R/match_shot_v2_features.R)
+utils::globalVariables(c(
+  "rk", "rk_join", "rk_date", "last_rk_date", "rk_shots", "rk_xgeo", "rk_goae",
+  "lineup_pos", "pos_bucket", "prior_games", "round_xscore_geo",
+  "cum_shots_post", "cum_goae_post", "cum_xgeo_post",
+  "ewma_goae_post", "ewma_shots_post", "ewma_goae_cur", "ewma_shots_cur",
+  "pos_games", "pos_shots", "pos_xgeo", "pos_goae",
+  "pos_prior_games", "pos_prior_shots", "pos_prior_xgeo", "pos_prior_goae",
+  "pos_mu_pps", "pos_spg", "pos_xgeo_pg", "dt_since_shot",
+  "fin_pps", "fin_form_pps", "exp_shots_pg", "exp_xgeo_pg",
+  "exp_fin_pts", "exp_fin_form_pts",
+  "lineup_fin_pts", "lineup_fin_form", "lineup_fin_rate", "lineup_xgeo_vol",
+  "home_lineup_fin_pts", "away_lineup_fin_pts",
+  "home_lineup_fin_form", "away_lineup_fin_form",
+  "home_lineup_fin_rate", "away_lineup_fin_rate",
+  "home_lineup_xgeo_vol", "away_lineup_xgeo_vol"
+))

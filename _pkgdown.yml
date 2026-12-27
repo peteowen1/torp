@@ -219,6 +219,9 @@ reference:
       - price_afl_derivatives
       - predict_afl_total_points
       - price_afl_inplay_quarter
+      - match-shot-v2-features
+      - compute_afl_lineup_finishing_skill
+      - fit_afl_ridge_xscore_geo_att_def
 
   - title: Model Validation
     desc: Evaluate model performance, calibration, and drift
