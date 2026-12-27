@@ -123,16 +123,19 @@ add_epv_vars <- function(df, reference_date = Sys.Date()) {
 #'
 #' @param df A dataframe containing play-by-play data.
 #' @param wp_model Optional \code{torp_wp_structural} object returned by
-#'   \code{\link{train_wp_structural}}. When \code{NULL} (default), uses
-#'   \code{get_wp_preds(df)}.
+#'   \code{\link{train_wp_structural}}, or the string \code{"structural"} to
+#'   load the published \code{wp_structural} model from \code{torpmodels}. When
+#'   \code{NULL} (default), loads the default \code{"wp"} model via
+#'   \code{load_model_with_fallback("wp")} (using \code{get_wp_preds(df)} for
+#'   legacy XGBoost, or auto-dispatching to structural WP if \code{"wp"} is a
+#'   \code{torp_wp_structural} object).
 #' @param threat_mode How live ball threat enters when \code{wp_model} is a
 #'   \code{torp_wp_structural} model: \code{"epv_shift"} (default),
-#'   \code{"exact5"}, or \code{"board_only"}. Ignored when \code{wp_model} is
-#'   \code{NULL}.
-#' @param add_neutral Logical, default \code{FALSE}. When \code{TRUE} and
-#'   \code{wp_model} is a \code{torp_wp_structural} model, also adds
-#'   team-agnostic \code{wp_neutral} and exact-conserving \code{wpa_neutral}
-#'   (evaluated at \code{pred_margin = 0}).
+#'   \code{"exact5"}, or \code{"board_only"}. Ignored for legacy XGBoost WP.
+#' @param add_neutral Logical, default \code{FALSE}. When \code{TRUE} and using
+#'   a \code{torp_wp_structural} model, also adds team-agnostic
+#'   \code{wp_neutral} and exact-conserving \code{wpa_neutral} (evaluated at
+#'   \code{pred_margin = 0}). Warns and skips when used with legacy XGBoost WP.
 #' @param anchor_result Logical, default \code{TRUE}. When \code{TRUE} and
 #'   \code{label_wp} is present and non-missing on the final row of a match,
 #'   anchors that row's \code{wp_next} (and \code{wpn_next} when
@@ -158,16 +161,29 @@ add_wp_vars <- function(df,
     cli::cli_abort("Input data frame cannot be empty.")
   }
 
+  if (identical(wp_model, "structural")) {
+    wp_model <- load_model_with_fallback("wp_structural")
+  } else if (is.null(wp_model)) {
+    loaded_wp <- tryCatch(load_model_with_fallback("wp"), error = function(e) NULL)
+    if (inherits(loaded_wp, "torp_wp_structural")) {
+      wp_model <- loaded_wp
+    }
+  }
+
   use_structural <- inherits(wp_model, "torp_wp_structural")
   if (!is.null(wp_model) && !use_structural) {
-    cli::cli_abort("{.arg wp_model} must be NULL or a {.cls torp_wp_structural} object.")
+    cli::cli_abort("{.arg wp_model} must be NULL, {.val structural}, or a {.cls torp_wp_structural} object.")
   }
 
   pbp_final <- df
   if (use_structural) {
     threat_mode <- match.arg(threat_mode)
+    has_pm <- "pred_margin" %in% names(pbp_final)
+    if (!has_pm) {
+      cli::cli_warn("{.val pred_margin} not found in {.arg df}; scoring structural WP with {.code team_agnostic = TRUE}.")
+    }
     pbp_final$wp <- predict_wp_structural(
-      wp_model, pbp_final, threat_mode = threat_mode, team_agnostic = FALSE
+      wp_model, pbp_final, threat_mode = threat_mode, team_agnostic = !has_pm
     )
     if (isTRUE(add_neutral)) {
       pbp_final$wp_neutral <- predict_wp_structural(
@@ -175,6 +191,9 @@ add_wp_vars <- function(df,
       )
     }
   } else {
+    if (isTRUE(add_neutral)) {
+      cli::cli_warn("{.code add_neutral = TRUE} requires a {.cls torp_wp_structural} model; skipping {.val wp_neutral}/{.val wpa_neutral} for legacy WP.")
+    }
     wp_preds <- get_wp_preds(df)
     colnames(wp_preds) <- "wp"
 
@@ -498,6 +517,17 @@ get_epv_preds <- function(df) {
 get_wp_preds <- function(df) {
   wp_model <- load_model_with_fallback("wp")
 
+  if (inherits(wp_model, "torp_wp_structural")) {
+    has_pm <- "pred_margin" %in% names(df)
+    if (!has_pm) {
+      cli::cli_warn("{.val pred_margin} not found in {.arg df}; scoring structural WP with {.code team_agnostic = TRUE}.")
+    }
+    preds_raw <- predict_wp_structural(
+      wp_model, df, threat_mode = "epv_shift", team_agnostic = !has_pm
+    )
+    return(data.frame(wp = preds_raw))
+  }
+
   if (inherits(wp_model, "xgb.Booster") && !requireNamespace("xgboost", quietly = TRUE)) {
     cli::cli_abort("xgboost package required but not available")
   }
@@ -634,7 +664,8 @@ load_model_with_fallback <- function(model_name) {
     return(get(model_name, envir = .torp_model_cache))
   }
 
-  valid_models <- c("ep", "wp", "wp_calibration", "shot", "shot_v2", "shot_v2_kicker_ratings",
+  valid_models <- c("ep", "wp", "wp_calibration", "wp_structural",
+                    "shot", "shot_v2", "shot_v2_kicker_ratings",
                     "xgb_win", "match_gams", "shot_player_df")
   if (!model_name %in% valid_models) {
     cli::cli_abort("Unknown model name: {model_name}. Must be one of: {paste(valid_models, collapse = ', ')}")
