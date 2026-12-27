@@ -4,6 +4,7 @@
 #' @return Tibble with one row per match
 #' @keywords internal
 .summarise_match_xg <- function(pbp, quarter = 1:4) {
+  has_geo <- "xscore_geo" %in% names(pbp)
   shots_df <- pbp |>
     dplyr::group_by(.data$match_id) |>
     dplyr::filter(.data$period %in% quarter) |>
@@ -11,19 +12,26 @@
       home_team = max(.data$home_team_name),
       home_shots_score = sum(dplyr::if_else(.data$team == .data$home_team_name, .data$points_shot, 0), na.rm = TRUE),
       home_xscore = sum(dplyr::if_else(.data$team == .data$home_team_name, .data$xscore * .data$shot_row, 0), na.rm = TRUE),
+      home_xscore_geo = if (has_geo) sum(dplyr::if_else(.data$team == .data$home_team_name, .data$xscore_geo * .data$shot_row, 0), na.rm = TRUE) else NA_real_,
       home_scored_goals = sum(dplyr::if_else(.data$team == .data$home_team_name, dplyr::if_else(.data$points_shot == 6, 1, 0), 0), na.rm = TRUE),
       home_scored_behinds = sum(dplyr::if_else(.data$team == .data$home_team_name, dplyr::if_else(.data$points_shot == 1, 1, 0), 0), na.rm = TRUE),
       away_team = max(.data$away_team_name),
       away_shots_score = sum(dplyr::if_else(.data$team == .data$away_team_name, .data$points_shot, 0), na.rm = TRUE),
       away_xscore = sum(dplyr::if_else(.data$team == .data$away_team_name, .data$xscore * .data$shot_row, 0), na.rm = TRUE),
+      away_xscore_geo = if (has_geo) sum(dplyr::if_else(.data$team == .data$away_team_name, .data$xscore_geo * .data$shot_row, 0), na.rm = TRUE) else NA_real_,
       away_scored_goals = sum(dplyr::if_else(.data$team == .data$away_team_name, dplyr::if_else(.data$points_shot == 6, 1, 0), 0), na.rm = TRUE),
       away_scored_behinds = sum(dplyr::if_else(.data$team == .data$away_team_name, dplyr::if_else(.data$points_shot == 1, 1, 0), 0), na.rm = TRUE),
       score_diff = .data$home_shots_score - .data$away_shots_score,
       xscore_diff = .data$home_xscore - .data$away_xscore,
+      xscore_geo_diff = if (has_geo) .data$home_xscore_geo - .data$away_xscore_geo else NA_real_,
       total_points = .data$home_shots_score + .data$away_shots_score,
       total_xpoints = .data$home_xscore + .data$away_xscore,
+      total_xpoints_geo = if (has_geo) .data$home_xscore_geo + .data$away_xscore_geo else NA_real_,
       .groups = "drop"
     )
+  if (!has_geo) {
+    shots_df <- shots_df[, setdiff(names(shots_df), c("home_xscore_geo", "away_xscore_geo", "xscore_geo_diff", "total_xpoints_geo")), drop = FALSE]
+  }
 
   zero_xg <- shots_df$match_id[shots_df$total_xpoints == 0]
   if (length(zero_xg) > 0) {
