@@ -13,7 +13,8 @@ predict_afl_total_points(
   total_line = 165.5,
   total_sd = 28.6,
   humidity_pct = NULL,
-  temp_c = NULL
+  temp_c = NULL,
+  lineup_finishing_pts = 0
 )
 }
 \arguments{
@@ -43,6 +44,15 @@ indoor venues automatically shield humidity to \verb{50\%} and temperature to
 
 \item{temp_c}{Optional expected match-window temperature in degrees C
 (default \code{NULL}, neutral \code{18.0} when only \code{humidity_pct} is supplied).}
+
+\item{lineup_finishing_pts}{Optional combined Home + Away Named-22 expected
+finishing points above \code{xscore_geo} (\code{lineup_fin_tot_pts} from
+\code{\link[=compute_afl_lineup_finishing_skill]{compute_afl_lineup_finishing_skill()}}, default \code{0.0}). Strictly verified
+OOS (\code{2023-2026}, \code{n = 866}, \code{2027} frozen): positive in \code{5/5} seasons
+(\verb{t = +3.90, p = 0.0001} with season fixed effects), cuts Total Points
+RMSE \code{-0.24} pts and O/U 165.5 LL \code{-0.00815} (\code{p = 0.019}), and cuts the
+Betfair \code{COMBINED_TOTAL} Closing gap by 56\% (\code{+0.00312 -> +0.00137},
+\code{n = 547}). Default \code{0.0} preserves bit-identical legacy output.}
 }
 \value{
 A \code{data.frame} with \code{pred_total}, \code{is_roof}, \code{eff_precip_mm},

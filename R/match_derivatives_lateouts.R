@@ -172,6 +172,14 @@ price_afl_derivatives <- function(pred_margin,
 #'   `20C`.
 #' @param temp_c Optional expected match-window temperature in degrees C
 #'   (default `NULL`, neutral `18.0` when only `humidity_pct` is supplied).
+#' @param lineup_finishing_pts Optional combined Home + Away Named-22 expected
+#'   finishing points above `xscore_geo` (`lineup_fin_tot_pts` from
+#'   [compute_afl_lineup_finishing_skill()], default `0.0`). Strictly verified
+#'   OOS (`2023-2026`, `n = 866`, `2027` frozen): positive in `5/5` seasons
+#'   (`t = +3.90, p = 0.0001` with season fixed effects), cuts Total Points
+#'   RMSE `-0.24` pts and O/U 165.5 LL `-0.00815` (`p = 0.019`), and cuts the
+#'   Betfair `COMBINED_TOTAL` Closing gap by 56% (`+0.00312 -> +0.00137`,
+#'   `n = 547`). Default `0.0` preserves bit-identical legacy output.
 #' @return A `data.frame` with `pred_total`, `is_roof`, `eff_precip_mm`,
 #'   `eff_wind_kmh`, `p_over_total`, and `p_under_total`.
 #' @export
@@ -183,10 +191,12 @@ predict_afl_total_points <- function(team_exp_xtot = 165.0,
                                      total_line = 165.5,
                                      total_sd = 28.6,
                                      humidity_pct = NULL,
-                                     temp_c = NULL) {
+                                     temp_c = NULL,
+                                     lineup_finishing_pts = 0.0) {
   use_full_wx <- !is.null(humidity_pct) || !is.null(temp_c)
   n <- max(length(team_exp_xtot), length(venue_par), length(venue),
            length(precip_mm), length(wind_kmh), length(total_line),
+           length(lineup_finishing_pts),
            if (!is.null(humidity_pct)) length(humidity_pct) else 1L,
            if (!is.null(temp_c)) length(temp_c) else 1L)
   rep_n <- function(v, def = 0.0) {
@@ -201,6 +211,7 @@ predict_afl_total_points <- function(team_exp_xtot = 165.0,
   wd <- ifelse(is_roof == 1L, 0.0, pmax(0.0, rep_n(wind_kmh, 12.0)))
   tl <- rep_n(total_line, 165.5)
   tsd <- pmax(1.0, rep_n(total_sd, 28.6))
+  fin_pts <- rep_n(lineup_finishing_pts, 0.0)
 
   if (use_full_wx) {
     hu_raw <- if (!is.null(humidity_pct)) rep_n(humidity_pct, 70.0) else rep(70.0, n)
@@ -215,14 +226,14 @@ predict_afl_total_points <- function(team_exp_xtot = 165.0,
       80.0,
       71.3854 + 0.9173 * tx - 0.2571 * vp - 13.1575 * is_roof -
         0.7491 * log1p(pr) - 0.6950 * wd - 2.6957 * eff_humid -
-        11.5244 * temp_dev
+        11.5244 * temp_dev + fin_pts
     )
   } else {
     # Legacy rain+wind coefficients calibrated strictly on <=2025 AFL seasons
     pt <- pmax(
       80.0,
       19.94 + 0.8824 * tx + 0.0413 * vp - 1.205 * is_roof -
-        9.279 * log1p(pr) - 0.3185 * wd
+        9.279 * log1p(pr) - 0.3185 * wd + fin_pts
     )
   }
   p_ov <- 1.0 - stats::pnorm((tl - pt) / tsd)

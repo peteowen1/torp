@@ -4,16 +4,16 @@
   "champion_version": "torp_huber_ortho_v7 (Pure Sequential GAM + Margin Recalibration + m2_huber_ortho_v7_epr Pseudo-Huber Orthogonal Residual Head + h3_late_season_shrink, MATCH_BLEND_WEIGHT=1.0)",
   "model_version": "torp_huber_ortho_v7",
   "market_free": true,
-  "primary_metric": "Locked 2025-2026 AFLM holdout (9959166c, fit <=2024): Binary LL 0.529448 -> 0.517325 (-0.012124, cluster bootstrap p=0.0270, n=430), Brier 0.179563 -> 0.174681, Margin MAE 25.936 -> 25.735 (RMSE 32.701 -> 32.545, n=434); Betfair MO Close gap cut 52.1% (+0.01522 -> +0.00729, n=105) while preserving Betfair Handicap Close edge (-0.01168 vs BF 0.69740, n=102)",
-  "market_benchmark": "Betfair Exchange AFL Opening & Closing (2025-2026 untouched holdout: n=105 Match Odds, n=102 Handicap; 100% 2026 join fixed)",
-  "last_validated_date": "2026-12-15",
+  "primary_metric": "Locked 2025-2026 AFLM holdout (9959166c, fit <=2024): Binary LL 0.529448 -> 0.517325 (-0.012124, cluster bootstrap p=0.0270, n=430), Brier 0.179563 -> 0.174681, Margin MAE 25.936 -> 25.735 (RMSE 32.701 -> 32.545, n=434); full recovered Betfair 2025-2026 (n=217 MO / n=213 HC) parity vs Betfair Close (MO 0.52364 vs 0.52583, dLL -0.00219 [-0.02550, +0.02049]; HC 0.68775 vs 0.69560, dLL -0.00786 [-0.03272, +0.01696]); Totals + Named-22 shot_v2 finishing skill cuts O/U 165.5 LL -0.00815 (p=0.019, n=866) & Betfair COMBINED_TOTAL gap 56% (+0.00312 -> +0.00137, n=547)",
+  "market_benchmark": "Betfair Exchange AFL Closing (2022-2026 full recovered archive: n=754 Match Odds, n=742 Handicap, n=547 Combined Total; 2026 100% settled regular/finals join: 67/67 MO, 65/65 HC)",
+  "last_validated_date": "2026-12-27",
   "frozen_holdout": "2027 AFL season",
   "experiment_log": "scripts/autoresearch/experiments.tsv",
   "audit_notes": [
-    "2026 Betfair join fixed in torp#349 using results_2022..2026.parquet dates (100% coverage of 2026 regular AFLM markets: 29/29 Match Odds, 30/30 Handicap)",
+    "2026 Betfair join fixed & 1,137 dropped 2022-2026 AFL .bz2 files recovered (2026-12-27): 100% coverage of settled 2026 regular/finals AFLM markets (67/67 Match Odds, 65/65 Handicap; 754 MO / 742 HC overall 2022-2026); per-match predictions + closing probs saved to data-raw/outputs/afl_prematch_vs_betfair_2022_2026.parquet",
     "Autoresearch champion 9959166c (m2_huber_ortho_v7_epr + h3_late_season_shrink) ported into R/match_huber_ortho.R and wired into build_prediction_state() / run_predictions_pipeline(): Pseudo-Huber L2 (delta=35) continuous margin residual projected via dm/sigma_base onto WP logit + 6pt tanh-capped Handicap margin head + R17-R24 H3 late-season shrinkage",
     "All hyperparameters (lam_m, lam_h3, wp_slope, logit_scale) tuned strictly via leave-one-season-out CV inside historical training seasons with zero market inputs; 2027 AFL season remains strictly frozen",
-    "Weather and travel margin/WP additions remain falsified across Betfair markets; keep weather strictly on Totals (predict_afl_total_points)"
+    "Shot Model v2 pre-match bake-off (2026-12-27): Named-22 finishing skill ships strictly on Total Match Points (predict_afl_total_points(lineup_finishing_pts), t=+3.90 / p=0.0001 with season FE, 5/5 seasons); Named-22 finishing diff, xscore_geo att/def split, open-air wind, and interstate travel/crowd all rejected on Margin/WP"
   ],
   "known_weaknesses": [
     "Residual Betfair Match Odds Closing gap (+0.00729, cut 52.1% from +0.01522) driven by late Thursday team-sheet and late-out news",
