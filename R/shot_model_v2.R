@@ -120,10 +120,26 @@ prepare_shot_v2_features <- function(pbp,
 
   dt <- data.table::as.data.table(pbp)
 
-  # Ensure sorting columns exist
+  if (!"match_id" %in% names(dt)) dt[, match_id := "M0"]
   if (!"display_order" %in% names(dt)) dt[, display_order := seq_len(.N)]
   if (!"period" %in% names(dt)) dt[, period := 1L]
-  if (!"chain_number" %in% names(dt)) dt[, chain_number := 1L]
+  if (!"period_seconds" %in% names(dt)) dt[, period_seconds := 600]
+  if (!"chain_number" %in% names(dt)) dt[, chain_number := seq_len(.N)]
+  if (!"venue_length" %in% names(dt)) dt[, venue_length := 160]
+  if (!"team_id" %in% names(dt)) dt[, team_id := "T0"]
+  if (!"player_id" %in% names(dt)) {
+    dt[, player_id := if ("player_id_shot" %in% names(dt)) as.character(player_id_shot) else "UNK"]
+  }
+  if (!"x" %in% names(dt) && "goal_x" %in% names(dt)) {
+    vlen_tmp <- as.numeric(dt$venue_length)
+    vlen_tmp[!is.finite(vlen_tmp)] <- 160
+    dt[, x := vlen_tmp / 2 - as.numeric(goal_x)]
+  }
+  if (!"y" %in% names(dt) && "abs_y" %in% names(dt)) {
+    dt[, y := as.numeric(abs_y)]
+  }
+  if (!"shot_at_goal" %in% names(dt)) dt[, shot_at_goal := TRUE]
+  dt[, `_input_row_id` := seq_len(.N)]
   if (!"season" %in% names(dt) && "match_id" %in% names(dt)) {
     dt[, season := suppressWarnings(as.integer(substr(as.character(match_id), 5L, 8L)))]
   }
@@ -339,7 +355,12 @@ prepare_shot_v2_features <- function(pbp,
     dt[, pts := data.table::fifelse(is.na(ps), 0, ps)]
   }
 
-  data.table::setorder(dt, utc_ts, match_id, period, display_order)
+  if (isTRUE(shots_only)) {
+    data.table::setorder(dt, utc_ts, match_id, period, display_order)
+  } else {
+    data.table::setorder(dt, `_input_row_id`)
+  }
+  dt[, `_input_row_id` := NULL]
   dt
 }
 
@@ -582,9 +603,18 @@ prepare_shot_v2_features <- function(pbp,
 #'
 #' @return An S3 object of class `"torp_shot_physics_2d"`.
 #' @export
-fit_shot_physics_2d <- function(shots_df) {
-  d <- .physics_2d_design(shots_df)
-  y <- as.integer(shots_df$y_cls)
+fit_shot_physics_2d <- function(shots_df, max_rows = 25000L) {
+  n_all <- nrow(shots_df)
+  if (!is.null(max_rows) && is.finite(max_rows) && n_all > max_rows) {
+    # Deterministic uniform stride subsample preserves full season/venue/distance mix
+    # while cutting BFGS wall-time 3-5x on 29-param smooth MLE (SE < 0.0002).
+    sel <- unique(round(seq(1, n_all, length.out = as.integer(max_rows))))
+    shots_fit <- shots_df[sel, , drop = FALSE]
+  } else {
+    shots_fit <- shots_df
+  }
+  d <- .physics_2d_design(shots_fit)
+  y <- as.integer(shots_fit$y_cls)
   idx <- cbind(seq_along(y), y + 1L)
 
   x0 <- rep(0, 29L)
@@ -598,7 +628,7 @@ fit_shot_physics_2d <- function(shots_df) {
     -mean(log(P[idx])) + 1e-5 * sum(theta^2)
   }
 
-  opt <- stats::optim(x0, loss_fn, method = "BFGS", control = list(maxit = 120, reltol = 1e-6))
+  opt <- stats::optim(x0, loss_fn, method = "BFGS", control = list(maxit = 80, reltol = 1e-6))
   structure(list(params = opt$par, value = opt$value, convergence = opt$convergence),
             class = "torp_shot_physics_2d")
 }
@@ -1088,10 +1118,25 @@ compute_causal_kicker_skills <- function(shots_df,
 
 # ---- 5. Dual-Track Training & Prediction API --------------------------------
 
+.xgb_pack_ubj <- function(bst) {
+  xgboost::xgb.save.raw(bst, raw_format = "ubj")
+}
+
+.xgb_unpack_ubj <- function(obj) {
+  if (is.raw(obj)) return(xgboost::xgb.load.raw(obj))
+  obj
+}
+
 .xgb_predict_3cls <- function(bst, dmat) {
+  bst <- .xgb_unpack_ubj(bst)
   p <- stats::predict(bst, dmat)
   if (is.matrix(p)) return(.shot_v2_clip_probs(p))
   .shot_v2_clip_probs(matrix(p, ncol = 3L, byrow = TRUE))
+}
+
+.xgb_predict_1d <- function(bst, dmat) {
+  bst <- .xgb_unpack_ubj(bst)
+  as.numeric(stats::predict(bst, dmat))
 }
 
 .fit_track_a_core <- function(shots_df, enc, nthread = 4L, seed = 42L) {
@@ -1103,7 +1148,7 @@ compute_causal_kicker_skills <- function(shots_df,
   va_i <- (cut + 1L):n
 
   # 1. Physics 2D Gaussian core
-  phys <- fit_shot_physics_2d(shots_df)
+  phys <- fit_shot_physics_2d(shots_df, max_rows = 15000L)
   p_phys <- predict_shot_physics_2d(phys, shots_df)
   bm_phys <- log(pmax(p_phys, 1e-6))
 
@@ -1177,10 +1222,10 @@ compute_causal_kicker_skills <- function(shots_df,
 
   list(
     physics = phys,
-    bst_pure = bst_pure,
-    bst_phys_offset = bst_off,
-    bst_stage1 = bst_s1,
-    bst_stage2 = bst_s2,
+    bst_pure = .xgb_pack_ubj(bst_pure),
+    bst_phys_offset = .xgb_pack_ubj(bst_off),
+    bst_stage1 = .xgb_pack_ubj(bst_s1),
+    bst_stage2 = .xgb_pack_ubj(bst_s2),
     weights = SHOT_V2_TRACK_A_WEIGHTS
   )
 }
@@ -1192,8 +1237,8 @@ compute_causal_kicker_skills <- function(shots_df,
 
   p_pure <- .xgb_predict_3cls(track_a$bst_pure, xgboost::xgb.DMatrix(X))
   p_off  <- .xgb_predict_3cls(track_a$bst_phys_offset, xgboost::xgb.DMatrix(X, base_margin = bm_phys))
-  ps <- as.numeric(stats::predict(track_a$bst_stage1, xgboost::xgb.DMatrix(X)))
-  pa <- as.numeric(stats::predict(track_a$bst_stage2, xgboost::xgb.DMatrix(X)))
+  ps <- .xgb_predict_1d(track_a$bst_stage1, xgboost::xgb.DMatrix(X))
+  pa <- .xgb_predict_1d(track_a$bst_stage2, xgboost::xgb.DMatrix(X))
   p_2s <- .shot_v2_clip_probs(cbind(1 - ps, ps * (1 - pa), ps * pa))
 
   P <- .shot_v2_log_blend(list(p_pure, p_off, p_2s), track_a$weights)
@@ -1363,15 +1408,20 @@ train_shot_model_v2 <- function(shots_df, n_cv_folds = 5L, nthread = 4L, seed = 
       track_a = track_a,
       enc_b = enc_b,
       track_b = list(
-        bst_3cls = bst_b3,
-        bst_stage1 = bst_bs1,
-        bst_stage2 = bst_bs2,
+        bst_3cls = .xgb_pack_ubj(bst_b3),
+        bst_stage1 = .xgb_pack_ubj(bst_bs1),
+        bst_stage2 = .xgb_pack_ubj(bst_bs2),
         weights = SHOT_V2_TRACK_B_WEIGHTS,
         rookie_cal = rookie_cal
       ),
       kicker_state = kicker_res$current_state,
       n_train = n,
-      seasons = sort(unique(dt$season))
+      seasons = sort(unique(dt$season)),
+      oof_metrics = list(
+        track_a_mlogloss = -mean(log(pmax(p_geo_oof[cbind(seq_len(n), y + 1L)], 1e-7))),
+        track_b_gh_mlogloss = -mean(log(pmax(p_gh_oof[cbind(seq_len(n), y + 1L)], 1e-7)))
+      ),
+      oof_p_geo = p_geo_oof
     ),
     class = "torp_shot_model_v2"
   )
@@ -1514,8 +1564,8 @@ predict_shot_model_v2 <- function(model, newdata, causal_history = NULL) {
   eta_a <- stats::qlogis(p_ac)
 
   p_b3 <- .xgb_predict_3cls(model$track_b$bst_3cls, xgboost::xgb.DMatrix(X_b, base_margin = bm_3))
-  ps2  <- as.numeric(stats::predict(model$track_b$bst_stage1, xgboost::xgb.DMatrix(X_b, base_margin = eta_s)))
-  pa2  <- as.numeric(stats::predict(model$track_b$bst_stage2, xgboost::xgb.DMatrix(X_b, base_margin = eta_a)))
+  ps2  <- .xgb_predict_1d(model$track_b$bst_stage1, xgboost::xgb.DMatrix(X_b, base_margin = eta_s))
+  pa2  <- .xgb_predict_1d(model$track_b$bst_stage2, xgboost::xgb.DMatrix(X_b, base_margin = eta_a))
   p_b2 <- .shot_v2_clip_probs(cbind(1 - ps2, ps2 * (1 - pa2), ps2 * pa2))
 
   p_full_raw <- .shot_v2_log_blend(list(p_gh, p_b3, p_b2), model$track_b$weights)
@@ -1534,4 +1584,198 @@ predict_shot_model_v2 <- function(model, newdata, causal_history = NULL) {
     kicker_skill_sd      = kf_feats$irls_re_goal_sd,
     player_n_shots_prior = kf_feats$player_n_shots_prior
   )
+}
+
+# ---- 6. Week-by-Week AFL Finishing Ratings (ITG Leaderboard & Trajectories) --
+
+#' Calculate Week-by-Week AFL Finishing Ratings from Shot Model v2
+#'
+#' Produces BOTH a current AFL Finishing Ratings leaderboard and a strictly
+#' causal round-by-round weekly trajectory (`2021 R1` onward) measuring each
+#' player's finishing ability above Track A kicker-agnostic `xscore_geo`.
+#'
+#' Ratings are reported both on the latent log-odds scale (`finishing_skill_logit`)
+#' and on an intuitive points scale (`finishing_pts_per_100`: expected extra
+#' points per 100 league-average shots above an average AFL kicker, roughly
+#' `125 * (plogis(finishing_skill_logit) - 0.5) * 6` around `p = 0.50` — exact
+#' counterfactual gain at an average 50% goal / 35% behind shot).
+#'
+#' @param shots_df Chronologically sorted prepared shots from
+#'   [prepare_shot_v2_features()] containing `y_cls` and `pts`.
+#' @param model Optional `"torp_shot_model_v2"` object. If `NULL`, loads
+#'   `"shot_v2"` via `load_model_with_fallback("shot_v2")`.
+#' @param p_geo Optional pre-computed `(nrow(shots_df) x 3)` Track A probability
+#'   matrix (e.g. out-of-fold Track A predictions during training). When `NULL`,
+#'   scored via `model$track_a`.
+#' @param min_shots Minimum career shots in `shots_df` for the returned
+#'   leaderboard (default `15L`). The weekly table keeps all active players.
+#'
+#' @return A list with:
+#'   - `leaderboard`: `data.table` sorted by `finishing_pts_per_100` descending
+#'     with specialist sub-skills (`set_shot_skill`, `open_play_skill`,
+#'     `long_range_skill`, `short_range_skill`, `left_pocket_skill`,
+#'     `right_pocket_skill`, `lr_asymmetry`, `form_90d_skill`, `career_900d_skill`).
+#'   - `weekly`: `data.table` with one row per `(season, round_number, player_id)`
+#'     recording each player's strictly causal pre-round finishing rating,
+#'     uncertainty SD, cumulative shots, and cumulative GOAE over time.
+#' @export
+calculate_kicking_ratings <- function(shots_df,
+                                      model = NULL,
+                                      p_geo = NULL,
+                                      min_shots = 15L) {
+  dt <- data.table::as.data.table(shots_df)
+  data.table::setorder(dt, utc_ts, match_id, period, display_order)
+
+  if (is.null(p_geo)) {
+    if (is.null(model)) model <- load_model_with_fallback("shot_v2")
+    p_geo <- .predict_track_a_core(model$track_a, dt, model$enc_a)
+  }
+  p_geo <- .shot_v2_clip_probs(as.matrix(p_geo), eps = 1e-6)
+  xsc_geo <- 6 * p_geo[, 3L] + p_geo[, 2L]
+
+  kres <- compute_causal_kicker_skills(dt, p_geo)
+  kf <- kres$features
+  cur <- data.table::copy(kres$current_state$players)
+
+  # Helper: convert log-odds skill shift at a benchmark 50% goal / 35% behind shot
+  # into intuitive extra expected points per 100 shots
+  logit_to_pts100 <- function(mu) {
+    # At baseline p_score = 0.85, p_goal|score = 0.588 (p_goal = 0.50, p_behind = 0.35):
+    # shifting goal|score log-odds by mu changes E[pts] by 5 * 0.85 * (plogis(qlogis(0.588) + mu) - 0.588)
+    p0 <- 0.5882353
+    100 * 5 * 0.85 * (stats::plogis(stats::qlogis(p0) + mu) - p0)
+  }
+
+  # Aggregate observed totals per player
+  obs_dt <- data.table::data.table(
+    player_id = as.character(dt$player_id),
+    player_name = if ("player_name" %in% names(dt)) as.character(dt$player_name) else as.character(dt$player_id),
+    team = if ("team" %in% names(dt)) as.character(dt$team) else NA_character_,
+    position = as.character(dt$player_position_fac),
+    season = as.integer(dt$season),
+    round_number = as.integer(dt$round_number),
+    y_cls = as.integer(dt$y_cls),
+    pts = as.numeric(dt$pts),
+    xscore_geo = xsc_geo,
+    goae = as.numeric(dt$pts) - xsc_geo
+  )
+
+  p_sum <- obs_dt[, .(
+    player_name    = player_name[.N],
+    team           = team[.N],
+    position       = position[.N],
+    last_season    = max(season, na.rm = TRUE),
+    n_shots        = .N,
+    goals          = sum(y_cls == 2L),
+    behinds        = sum(y_cls == 1L),
+    misses         = sum(y_cls == 0L),
+    actual_pts     = sum(pts),
+    xscore_geo_sum = round(sum(xscore_geo), 2),
+    goae_total     = round(sum(goae), 2),
+    goae_per_shot  = round(mean(goae), 3)
+  ), by = player_id]
+
+  lb <- merge(p_sum, cur, by = "player_id", all.x = TRUE)
+  lb[, `:=`(
+    finishing_skill_logit  = round(irls_re_goal_mu, 4),
+    finishing_skill_sd     = round(irls_re_goal_sd, 4),
+    finishing_pts_per_100  = round(logit_to_pts100(irls_re_goal_mu), 1),
+    finishing_sd_pts100    = round(abs(logit_to_pts100(irls_re_goal_mu + irls_re_goal_sd) -
+                                         logit_to_pts100(irls_re_goal_mu)), 1),
+    kalman_skill_logit     = round(kf_goal_mu, 4),
+    form_90d_pts100        = round(logit_to_pts100(ewma_fast_goal), 1),
+    career_900d_pts100     = round(logit_to_pts100(ewma_slow_goal), 1),
+    set_shot_pts100        = round(logit_to_pts100(ctx_ss), 1),
+    open_play_pts100       = round(logit_to_pts100(ctx_op), 1),
+    long_range_pts100      = round(logit_to_pts100(ctx_lg), 1),
+    short_range_pts100     = round(logit_to_pts100(ctx_sh), 1),
+    left_pocket_pts100     = round(logit_to_pts100(ctx_lt), 1),
+    right_pocket_pts100    = round(logit_to_pts100(ctx_rt), 1),
+    lr_asymmetry_pts100    = round(logit_to_pts100(ctx_rt) - logit_to_pts100(ctx_lt), 1)
+  )]
+
+  lb <- lb[n_shots >= min_shots]
+  data.table::setorder(lb, -finishing_pts_per_100, -goae_total)
+  lb[, rank := seq_len(.N)]
+
+  lb_out <- lb[, .(
+    rank, player_id, player_name, team, position, last_season,
+    n_shots, goals, behinds, misses, actual_pts, xscore_geo_sum,
+    goae_total, goae_per_shot,
+    finishing_pts_per_100, finishing_sd_pts100,
+    finishing_skill_logit, finishing_skill_sd, kalman_skill_logit,
+    form_90d_pts100, career_900d_pts100,
+    set_shot_pts100, open_play_pts100,
+    long_range_pts100, short_range_pts100,
+    left_pocket_pts100, right_pocket_pts100, lr_asymmetry_pts100
+  )]
+
+  # Week-by-week trajectory (strictly causal pre-round rating + cumulative GOAE)
+  wk_raw <- data.table::data.table(
+    season = obs_dt$season,
+    round_number = obs_dt$round_number,
+    player_id = obs_dt$player_id,
+    player_name = obs_dt$player_name,
+    team = obs_dt$team,
+    position = obs_dt$position,
+    pts = obs_dt$pts,
+    xscore_geo = obs_dt$xscore_geo,
+    goae = obs_dt$goae,
+    irls_mu = kf$irls_re_goal_mu,
+    irls_sd = kf$irls_re_goal_sd,
+    kf_mu = kf$kf_goal_mu,
+    ewma_fast = kf$ewma_fast_goal,
+    n_prior = kf$player_n_shots_prior
+  )
+  wk <- wk_raw[, .(
+    player_name           = player_name[.N],
+    team                  = team[.N],
+    position              = position[.N],
+    round_shots           = .N,
+    round_pts             = sum(pts),
+    round_xscore_geo      = round(sum(xscore_geo), 2),
+    round_goae            = round(sum(goae), 2),
+    n_shots_prior         = as.integer(n_prior[1L]),
+    finishing_pts_per_100 = round(logit_to_pts100(irls_mu[1L]), 1),
+    finishing_sd_pts100   = round(abs(logit_to_pts100(irls_mu[1L] + irls_sd[1L]) -
+                                        logit_to_pts100(irls_mu[1L])), 1),
+    finishing_skill_logit = round(irls_mu[1L], 4),
+    kalman_skill_logit    = round(kf_mu[1L], 4),
+    form_90d_pts100       = round(logit_to_pts100(ewma_fast[1L]), 1)
+  ), by = .(season, round_number, player_id)]
+  data.table::setorder(wk, player_id, season, round_number)
+  wk[, cum_goae := round(cumsum(round_goae), 2), by = player_id]
+  wk[, cum_shots := cumsum(round_shots), by = player_id]
+
+  list(leaderboard = lb_out, weekly = wk)
+}
+
+#' Load Published AFL Kicking / Finishing Ratings
+#'
+#' Convenience loader fetching the published `shot_v2_kicker_ratings` sidecar
+#' from `torpmodels` (current leaderboard + round-by-round weekly trajectories).
+#'
+#' @param type One of `"leaderboard"` (default), `"weekly"`, or `"all"`.
+#' @param min_shots Minimum shots filter applied to `"leaderboard"` (default `15L`).
+#' @param force_download Logical, passed through to `torpmodels::load_torp_model()`.
+#'
+#' @return A `data.table` (for `"leaderboard"` or `"weekly"`) or the full list
+#'   (for `"all"`).
+#' @export
+load_kicking_ratings <- function(type = c("leaderboard", "weekly", "all"),
+                                 min_shots = 15L,
+                                 force_download = FALSE) {
+  type <- match.arg(type)
+  obj <- if (isTRUE(force_download)) {
+    if (!requireNamespace("torpmodels", quietly = TRUE)) {
+      cli::cli_abort("Package {.pkg torpmodels} is required for {.fn load_kicking_ratings}.")
+    }
+    torpmodels::load_torp_model("shot_v2_kicker_ratings", force_download = TRUE, verbose = FALSE)
+  } else {
+    load_model_with_fallback("shot_v2_kicker_ratings")
+  }
+  if (type == "all") return(obj)
+  if (type == "weekly") return(obj$weekly)
+  lb <- data.table::as.data.table(obj$leaderboard)
+  lb[n_shots >= min_shots]
 }

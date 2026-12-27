@@ -271,27 +271,45 @@ add_wp_vars <- function(df,
 
 #' Add Shot Variables
 #'
-#' This function adds shot-related variables to the input dataframe.
+#' This function adds dual-track shot expected-score variables to the input
+#' dataframe.
 #'
-#' Alongside the full shot model predictions (`clanger_prob`, `behind_prob`,
-#' `goal_prob`, `on_target_prob`, `xscore`), when `include_geo = TRUE` (the
-#' default) this also appends player-blind geometry-only columns
-#' (`clanger_prob_geo`, `behind_prob_geo`, `goal_prob_geo`, `xscore_geo`) by
-#' excluding the `s(player_id_shot)` random effect. Use `xscore_geo` for
-#' player/club goalkicking-skill residuals (`GOAE = actual - xscore_geo`) and
-#' leak-free historical shot creation, because `xscore` includes an in-sample
-#' player random effect fitted across training seasons.
+#' By default (`model = "v2"`), uses the published Dual-Track Shot Model v2
+#' (`shot_v2` in `torpmodels`, falling back seamlessly to legacy `shot_ocat_mdl`
+#' if `shot_v2` is unavailable):
+#' - **Track B (Full-Info Causal Kicker-Aware):** `clanger_prob`, `behind_prob`,
+#'   `goal_prob`, `on_target_prob`, `xscore` (plus `kicker_skill_goal`,
+#'   `kicker_skill_sd`, `player_n_shots_prior`).
+#' - **Track A (Kicker-Agnostic "Shot Quality", when `include_geo = TRUE`):**
+#'   `clanger_prob_geo`, `behind_prob_geo`, `goal_prob_geo`, `xscore_geo`
+#'   (100% player-invariant — use `GOAE = pts - xscore_geo` for player/club
+#'   finishing skill).
 #'
 #' @param df A dataframe containing play-by-play data.
-#' @param include_geo Logical; if `TRUE` (default), also compute player-blind
-#'   geometry-only predictions (`*_geo`) via
-#'   `get_shot_result_preds(df, exclude_player = TRUE)`.
+#' @param include_geo Logical; if `TRUE` (default), also append player-blind
+#'   Track A geometry/context predictions (`*_geo`).
+#' @param model Character; `"v2"` (default, Dual-Track Shot Model v2 with
+#'   graceful fallback to legacy `"shot"`) or `"legacy"` (`shot_ocat_mdl` GAM).
+#' @param chains Optional raw chains data frame passed to
+#'   [prepare_shot_v2_features()] when `model = "v2"`.
+#' @param weather Optional match weather data frame passed to
+#'   [prepare_shot_v2_features()] when `model = "v2"`.
+#' @param player_details Optional player details data frame passed to
+#'   [prepare_shot_v2_features()] when `model = "v2"`.
+#' @param causal_history Optional prior-shots data frame passed to
+#'   [predict_shot_model_v2()] for multi-round sequential causal updating.
 #'
 #' @return A dataframe with additional shot-related variables.
 #' @export
 #' @importFrom dplyr mutate bind_cols
 #' @importFrom cli cli_abort
-add_shot_vars <- function(df, include_geo = TRUE) {
+add_shot_vars <- function(df,
+                          include_geo = TRUE,
+                          model = c("v2", "legacy"),
+                          chains = NULL,
+                          weather = NULL,
+                          player_details = NULL,
+                          causal_history = NULL) {
   # Input validation
   if (!is.data.frame(df)) {
     cli::cli_abort("Input 'df' must be a data frame.")
@@ -299,6 +317,39 @@ add_shot_vars <- function(df, include_geo = TRUE) {
 
   if (nrow(df) == 0) {
     cli::cli_abort("Input data frame cannot be empty.")
+  }
+
+  model <- match.arg(model)
+
+  if (identical(model, "v2")) {
+    mdl_v2 <- tryCatch(load_model_with_fallback("shot_v2"), error = function(e) NULL)
+    if (inherits(mdl_v2, "torp_shot_model_v2")) {
+      feats <- prepare_shot_v2_features(
+        df, chains = chains, weather = weather,
+        player_details = player_details, shots_only = FALSE
+      )
+      pr <- predict_shot_model_v2(mdl_v2, feats, causal_history = causal_history)
+      out_cols <- data.frame(
+        clanger_prob         = pr$clanger_prob_full,
+        behind_prob          = pr$behind_prob_full,
+        goal_prob            = pr$goal_prob_full,
+        on_target_prob       = pr$goal_prob_full + pr$behind_prob_full,
+        xscore               = pr$xscore_full,
+        kicker_skill_goal    = pr$kicker_skill_goal,
+        kicker_skill_sd      = pr$kicker_skill_sd,
+        player_n_shots_prior = pr$player_n_shots_prior
+      )
+      if (isTRUE(include_geo)) {
+        out_cols$clanger_prob_geo <- pr$clanger_prob_geo
+        out_cols$behind_prob_geo  <- pr$behind_prob_geo
+        out_cols$goal_prob_geo    <- pr$goal_prob_geo
+        out_cols$xscore_geo       <- pr$xscore_geo
+      }
+      # Drop any pre-existing shot prediction columns safely across data.frame/tibble/data.table
+      df_clean <- dplyr::select(df, -dplyr::any_of(names(out_cols)))
+      pbp_final <- dplyr::bind_cols(df_clean, out_cols) |> dplyr::ungroup()
+      return(pbp_final)
+    }
   }
 
   ocat_shot_result_preds <- as.data.frame(get_shot_result_preds(df, exclude_player = FALSE))
@@ -562,7 +613,8 @@ load_model_with_fallback <- function(model_name) {
     return(get(model_name, envir = .torp_model_cache))
   }
 
-  valid_models <- c("ep", "wp", "wp_calibration", "shot", "xgb_win", "match_gams", "shot_player_df")
+  valid_models <- c("ep", "wp", "wp_calibration", "shot", "shot_v2", "shot_v2_kicker_ratings",
+                    "xgb_win", "match_gams", "shot_player_df")
   if (!model_name %in% valid_models) {
     cli::cli_abort("Unknown model name: {model_name}. Must be one of: {paste(valid_models, collapse = ', ')}")
   }

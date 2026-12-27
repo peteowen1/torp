@@ -181,4 +181,20 @@ test_that("train_shot_model_v2 + predict_shot_model_v2 enforces Track A player i
   long_probe$total_score_angle <- c(2 * atan(9.6 / 20), 2 * atan(9.6 / 70))
   pp <- predict_shot_physics_2d(mdl$track_a$physics, long_probe)
   expect_gt(6 * pp[1, 3] + pp[1, 2], 6 * pp[2, 3] + pp[2, 2] + 2.0)
+
+  # UBJ RDS serialization round-trip must produce bit-identical predictions
+  tmp_rds <- tempfile(fileext = ".rds")
+  on.exit(unlink(tmp_rds), add = TRUE)
+  saveRDS(mdl, tmp_rds)
+  mdl_reloaded <- readRDS(tmp_rds)
+  expect_true(is.raw(mdl_reloaded$track_a$bst_pure))
+  pr2 <- predict_shot_model_v2(mdl_reloaded, probe)
+  expect_equal(pr, pr2, tolerance = 1e-12)
+
+  # Week-by-week AFL Finishing Ratings leaderboard & trajectory
+  kr <- calculate_kicking_ratings(shots, model = mdl, min_shots = 5L)
+  expect_true(all(c("leaderboard", "weekly") %in% names(kr)))
+  expect_true(nrow(kr$leaderboard) > 0L)
+  expect_true(nrow(kr$weekly) > 0L)
+  expect_true(all(c("finishing_pts_per_100", "set_shot_pts100", "open_play_pts100", "lr_asymmetry_pts100") %in% names(kr$leaderboard)))
 })

@@ -4,28 +4,55 @@
 \alias{add_shot_vars}
 \title{Add Shot Variables}
 \usage{
-add_shot_vars(df, include_geo = TRUE)
+add_shot_vars(
+  df,
+  include_geo = TRUE,
+  model = c("v2", "legacy"),
+  chains = NULL,
+  weather = NULL,
+  player_details = NULL,
+  causal_history = NULL
+)
 }
 \arguments{
 \item{df}{A dataframe containing play-by-play data.}
 
-\item{include_geo}{Logical; if \code{TRUE} (default), also compute player-blind
-geometry-only predictions (\verb{*_geo}) via
-\code{get_shot_result_preds(df, exclude_player = TRUE)}.}
+\item{include_geo}{Logical; if \code{TRUE} (default), also append player-blind
+Track A geometry/context predictions (\verb{*_geo}).}
+
+\item{model}{Character; \code{"v2"} (default, Dual-Track Shot Model v2 with
+graceful fallback to legacy \code{"shot"}) or \code{"legacy"} (\code{shot_ocat_mdl} GAM).}
+
+\item{chains}{Optional raw chains data frame passed to
+\code{\link[=prepare_shot_v2_features]{prepare_shot_v2_features()}} when \code{model = "v2"}.}
+
+\item{weather}{Optional match weather data frame passed to
+\code{\link[=prepare_shot_v2_features]{prepare_shot_v2_features()}} when \code{model = "v2"}.}
+
+\item{player_details}{Optional player details data frame passed to
+\code{\link[=prepare_shot_v2_features]{prepare_shot_v2_features()}} when \code{model = "v2"}.}
+
+\item{causal_history}{Optional prior-shots data frame passed to
+\code{\link[=predict_shot_model_v2]{predict_shot_model_v2()}} for multi-round sequential causal updating.}
 }
 \value{
 A dataframe with additional shot-related variables.
 }
 \description{
-This function adds shot-related variables to the input dataframe.
+This function adds dual-track shot expected-score variables to the input
+dataframe.
 }
 \details{
-Alongside the full shot model predictions (\code{clanger_prob}, \code{behind_prob},
-\code{goal_prob}, \code{on_target_prob}, \code{xscore}), when \code{include_geo = TRUE} (the
-default) this also appends player-blind geometry-only columns
-(\code{clanger_prob_geo}, \code{behind_prob_geo}, \code{goal_prob_geo}, \code{xscore_geo}) by
-excluding the \code{s(player_id_shot)} random effect. Use \code{xscore_geo} for
-player/club goalkicking-skill residuals (\code{GOAE = actual - xscore_geo}) and
-leak-free historical shot creation, because \code{xscore} includes an in-sample
-player random effect fitted across training seasons.
+By default (\code{model = "v2"}), uses the published Dual-Track Shot Model v2
+(\code{shot_v2} in \code{torpmodels}, falling back seamlessly to legacy \code{shot_ocat_mdl}
+if \code{shot_v2} is unavailable):
+\itemize{
+\item \strong{Track B (Full-Info Causal Kicker-Aware):} \code{clanger_prob}, \code{behind_prob},
+\code{goal_prob}, \code{on_target_prob}, \code{xscore} (plus \code{kicker_skill_goal},
+\code{kicker_skill_sd}, \code{player_n_shots_prior}).
+\item \strong{Track A (Kicker-Agnostic "Shot Quality", when \code{include_geo = TRUE}):}
+\code{clanger_prob_geo}, \code{behind_prob_geo}, \code{goal_prob_geo}, \code{xscore_geo}
+(100\% player-invariant — use \code{GOAE = pts - xscore_geo} for player/club
+finishing skill).
+}
 }

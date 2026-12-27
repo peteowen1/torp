@@ -82,6 +82,8 @@ reference:
       - compute_causal_kicker_skills
       - train_shot_model_v2
       - predict_shot_model_v2
+      - calculate_kicking_ratings
+      - load_kicking_ratings
       - add_weather_to_preds
       - format_predictions_blog
       - xg_to_blog_lookup

@@ -4,7 +4,7 @@
 \alias{fit_shot_physics_2d}
 \title{Fit 29-Parameter Analytical 2D Gaussian Shot Physics Model}
 \usage{
-fit_shot_physics_2d(shots_df)
+fit_shot_physics_2d(shots_df, max_rows = 25000L)
 }
 \arguments{
 \item{shots_df}{Prepared shot data from \code{\link[=prepare_shot_v2_features]{prepare_shot_v2_features()}} with

@@ -619,5 +619,15 @@ utils::globalVariables(c(
   "is_kick_ev", "had_bounce_chain", "n_hb_chain", "n_kick_chain",
   "n_events_3s", "n_events_5s", "had_spoil_5s", "opp_touch_5s",
   "ta_p0", "ta_p1", "ta_p2", "ta_xsc", "irls_x_dist", "irls_x_ss",
-  "kf_x_snr", "irls_re_goal_mu", "kf_goal_mu", "kf_goal_sd"
+  "kf_x_snr", "irls_re_goal_mu", "irls_re_goal_sd", "kf_goal_mu", "kf_goal_sd",
+  "_input_row_id", "xscore_geo", "goae", "ewma_fast_goal", "ewma_slow_goal",
+  "ctx_ss", "ctx_op", "ctx_lg", "ctx_sh", "ctx_lt", "ctx_rt",
+  "finishing_pts_per_100", "finishing_sd_pts100", "finishing_skill_logit",
+  "finishing_skill_sd", "kalman_skill_logit", "form_90d_pts100",
+  "career_900d_pts100", "set_shot_pts100", "open_play_pts100",
+  "long_range_pts100", "short_range_pts100", "left_pocket_pts100",
+  "right_pocket_pts100", "lr_asymmetry_pts100", "goae_total", "goae_per_shot",
+  "actual_pts", "xscore_geo_sum", "misses", "last_season",
+  "irls_mu", "irls_sd", "kf_mu", "ewma_fast", "n_prior",
+  "round_goae", "round_shots", "cum_goae", "cum_shots"
 ))
