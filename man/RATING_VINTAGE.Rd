@@ -265,5 +265,19 @@ them PSR and TORP. Preserve v18 with
 \code{data-raw/03-ratings/promote_rating_vintage.R} (PROMOTE_FROM=v18,
 PROMOTE_TO=v19) and move the manifest to canonical v19 BEFORE this reaches
 main.
+
+v20 (2026-12-27): Dual-Track Structural Win Probability
+(\code{wp_structural_mdl.rds}, Brownian scoreboard + honest pre-match
+\code{pred_margin} + post-hoc EPV shift) replaces legacy XGBoost WP in
+\code{.score_pbp()} and \code{PBP_MODEL_FILES}, shipping both Track B
+(\code{wp}/\code{wpa}) and Track A (\code{wp_neutral}/\code{wpa_neutral})
+alongside Dual-Track Shot Model v2 (\code{xscore}/\code{xscore_geo}), and
+snapshots the updated EPR/PSR/age-curve constants into the manifest.
+Strictly expanding OOS (2025-2026, 708k rows): log loss 0.43728 -> 0.37397
+(-0.06331), Brier 0.14649 -> 0.12188, passing the 2026 temporal slope gate
+(all = 1.018, Q4/close = 1.213). Preserve v19 with
+\code{data-raw/03-ratings/promote_rating_vintage.R} (PROMOTE_FROM=v19,
+PROMOTE_TO=v20) and move the manifest to canonical v20 BEFORE this reaches
+main.
 }
 \keyword{internal}

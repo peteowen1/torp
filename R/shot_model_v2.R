@@ -600,6 +600,8 @@ prepare_shot_v2_features <- function(pbp,
 #'
 #' @param shots_df Prepared shot data from [prepare_shot_v2_features()] with
 #'   `y_cls` in `{0, 1, 2}`.
+#' @param max_rows Maximum number of rows used for BFGS MLE via deterministic
+#'   uniform stride subsampling (default `25000L`; `NULL` uses all rows).
 #'
 #' @return An S3 object of class `"torp_shot_physics_2d"`.
 #' @export

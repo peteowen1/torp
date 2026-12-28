@@ -2,18 +2,17 @@
 % Please edit documentation in R/pbp_model_stamp.R
 \name{.pbp_model_id_from_shas}
 \alias{.pbp_model_id_from_shas}
-\title{Fingerprint of an EP / WP / WP-calibration model set}
+\title{Fingerprint of an EP / structural-WP model set}
 \usage{
 .pbp_model_id_from_shas(shas)
 }
 \arguments{
-\item{shas}{Named character vector of sha256s, names \code{ep}, \code{wp},
-\code{wp_calibration}.}
+\item{shas}{Named character vector of sha256s, names \code{ep}, \code{wp_structural}.}
 }
 \value{
 12-character id, or \code{NA} when any sha is missing.
 }
 \description{
-Fingerprint of an EP / WP / WP-calibration model set
+Fingerprint of an EP / structural-WP model set
 }
 \keyword{internal}

@@ -9,6 +9,9 @@ fit_shot_physics_2d(shots_df, max_rows = 25000L)
 \arguments{
 \item{shots_df}{Prepared shot data from \code{\link[=prepare_shot_v2_features]{prepare_shot_v2_features()}} with
 \code{y_cls} in \verb{\{0, 1, 2\}}.}
+
+\item{max_rows}{Maximum number of rows used for BFGS MLE via deterministic
+uniform stride subsampling (default \code{25000L}; \code{NULL} uses all rows).}
 }
 \value{
 An S3 object of class \code{"torp_shot_physics_2d"}.
