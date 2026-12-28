@@ -4,13 +4,25 @@
 \alias{.score_pbp}
 \title{Score chains into play-by-play: the one EP / WP scoring chain}
 \usage{
-.score_pbp(chains, stamp = TRUE)
+.score_pbp(
+  chains,
+  stamp = TRUE,
+  causal_history = NULL,
+  weather = NULL,
+  player_details = NULL
+)
 }
 \arguments{
 \item{chains}{Possession chains (\code{load_chains()} / \code{get_match_chains()}).}
 
 \item{stamp}{Add \code{pbp_model_id} via \code{\link[=.stamp_pbp_models]{.stamp_pbp_models()}}. \code{TRUE} for
 anything published; \code{\link[=get_player_game_ratings]{get_player_game_ratings()}} passes \code{FALSE}.}
+
+\item{causal_history}{Optional prior-season prepared shot history passed to
+\code{\link[=add_shot_vars]{add_shot_vars()}} for strictly causal multi-season historical rebuilds.}
+
+\item{weather, player_details}{Optional pre-loaded weather / player details
+frames for \code{\link[=add_shot_vars]{add_shot_vars()}}; auto-loaded best-effort when \code{NULL}.}
 }
 \value{
 Scored play-by-play.
