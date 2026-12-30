@@ -71,6 +71,7 @@ jobs:
     timeout-minutes: 20
     outputs:
       skip: ${{ steps.gate.outputs.skip || 'false' }}
+      rollover_season: ${{ steps.gate.outputs.rollover_season || '' }}
     steps:
       - name: Checkout repository
         if: github.event_name == 'schedule'
@@ -109,8 +110,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          up=$(gh release view ratings-data --repo peteowen1/torpdata --json assets                  --jq '.assets[] | select(.name == "torp_ratings.parquet") | .updatedAt') || up=""
-          RATINGS_UPDATED_AT="$up" Rscript data-raw/02-models/offseason_gate.R
+          up=$(gh release view ratings-data --repo peteowen1/torpdata --json assets --jq '.assets[] | select(.name == "torp_ratings.parquet") | .updatedAt') || up=""
+          preds=$(gh release view predictions --repo peteowen1/torpdata --json assets --jq '.assets[].name' 2>/dev/null | tr '\n' ' ') || preds=""
+          RATINGS_UPDATED_AT="$up" PREDS_ASSETS="$preds" Rscript data-raw/02-models/offseason_gate.R
 
   compute-ratings:
     needs: offseason-gate
@@ -179,7 +181,7 @@ jobs:
       - name: Compute TORP ratings
         if: github.event.client_payload.release_mode != 'team_only'
         env:
-          INPUT_SEASONS: ${{ github.event.inputs.seasons }}
+          INPUT_SEASONS: ${{ github.event.inputs.seasons || needs.offseason-gate.outputs.rollover_season }}
         run: |
           Rscript -e "
             seasons_input <- Sys.getenv('INPUT_SEASONS', '')
@@ -224,7 +226,7 @@ jobs:
           echo "**Trigger:** ${{ github.event_name }}" >> $GITHUB_STEP_SUMMARY
 
   build-predictions:
-    needs: compute-ratings
+    needs: [offseason-gate, compute-ratings]
     # Explicit, not the default success(): that also fails on a failed
     # ANCESTOR, so a crashed off-season gate (which fails open, running the
     # ratings) would otherwise skip predictions. Same rule as before the gate:
@@ -281,6 +283,7 @@ jobs:
       - name: Build match predictions
         env:
           WEEK_OVERRIDE: ${{ inputs.week_override }}
+          INPUT_SEASONS: ${{ inputs.seasons || needs.offseason-gate.outputs.rollover_season }}
           # The matchup step below reuses the state fitted here instead of
           # fitting the match models a second time (R/match_state_handoff.R).
           TORP_MATCH_STATE_HANDOFF: ${{ runner.temp }}/match_state_handoff.rds
@@ -290,7 +293,13 @@ jobs:
             source('data-raw/02-models/build_match_predictions.R')
             week_env <- Sys.getenv('WEEK_OVERRIDE', '')
             week <- if (nzchar(week_env)) as.integer(week_env) else NULL
-            run_predictions_pipeline(week = week)
+            s_env <- trimws(Sys.getenv('INPUT_SEASONS', ''))
+            target_season <- if (grepl('^[0-9]{4}$', s_env)) as.integer(s_env) else NULL
+            if (!is.null(target_season) && is.null(week)) {
+              run_predictions_pipeline(weeks = 'all', season = target_season)
+            } else {
+              run_predictions_pipeline(week = week, season = target_season)
+            }
           "
 
       # Runs AFTER predictions have published, and cannot block them.

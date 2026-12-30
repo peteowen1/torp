@@ -150,9 +150,10 @@ calculate_epr <- function(season_val = get_afl_season(type = "current"),
     player_game_data <- load_player_game_data(TRUE)
   }
 
-  # Load fixtures if not provided
+  # Load fixtures if not provided (include target season_val for preseason rollover)
   if (is.null(fixtures)) {
-    fixtures <- load_fixtures(TRUE)
+    fix_seasons <- unique(c(get_afl_season(TRUE), as.integer(season_val)))
+    fixtures <- load_fixtures(fix_seasons)
   }
 
   gwk <- sprintf("%02d", round_val)
@@ -563,9 +564,10 @@ calculate_epr_stats_batch <- function(player_game_data = NULL,
     player_game_data <- load_player_game_data(season_val)
   }
 
-  # Load fixtures if not provided
+  # Load fixtures if not provided (include target season_val for preseason rollover)
   if (is.null(fixtures)) {
-    fixtures <- load_fixtures(TRUE)
+    fix_seasons <- unique(c(get_afl_season(TRUE), as.integer(season_val)))
+    fixtures <- load_fixtures(fix_seasons)
   }
 
   # Pre-compute fixtures summary if not provided (avoids redundant summarise in loops)
