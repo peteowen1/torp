@@ -357,7 +357,15 @@ prepare_sim_data <- function(season, team_ratings = NULL, fixtures = NULL,
       # Injury-aware path: use torp_ratings() for live computation with full
       # TORP blend (epr + psr). Standard path: download pre-computed release.
       if (use_injury_aware) {
-        pr <- tryCatch(torp_ratings(season, injuries = injuries), error = function(e) NULL)
+        unplayed_rnds <- sim_games$roundnum[is.na(sim_games$result)]
+        next_sim_round <- if (length(unplayed_rnds) > 0) {
+          min(unplayed_rnds, na.rm = TRUE)
+        } else if (nrow(sim_games) > 0) {
+          max(sim_games$roundnum, na.rm = TRUE)
+        } else {
+          get_afl_week(type = "next")
+        }
+        pr <- tryCatch(torp_ratings(season, round_val = next_sim_round, injuries = injuries), error = function(e) NULL)
       } else {
         pr <- tryCatch(load_torp_ratings(), error = function(e) NULL)
       }
