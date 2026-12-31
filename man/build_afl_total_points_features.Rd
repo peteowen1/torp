@@ -12,7 +12,13 @@ build_afl_total_points_features(
   kicking_weekly = NULL,
   preds_df = NULL,
   ewma_halflife = 60,
-  ridge_step_days = 7L
+  ridge_step_days = 7L,
+  use_joint_ridge = FALSE,
+  joint_family = "poisson",
+  joint_xscore_weight = JOINT_TEAM_XSCORE_WEIGHT,
+  joint_halflife_days = JOINT_TEAM_HALFLIFE_DAYS,
+  joint_lambda_team = JOINT_TEAM_LAMBDA,
+  joint_include_venue_travel = TRUE
 )
 }
 \arguments{
@@ -45,10 +51,32 @@ scoring environment anchor (default \code{60.0}).}
 
 \item{ridge_step_days}{Window width in days for weekly strictly-causal Ridge
 attack/defence refits (default \code{7L}).}
+
+\item{use_joint_ridge}{If \code{TRUE}, computes \code{blend_team_del} via the
+OOS-validated Joint Off/Def + Interstate/Venue Ridge
+(\code{\link[=fit_afl_joint_team_strength]{fit_afl_joint_team_strength()}}, \code{joint_pred_total - lg_ewma_tot}) and
+appends \code{joint_pred_total}, \code{joint_pred_margin}, \code{joint_off_diff}, and
+\code{joint_def_diff} (default \code{FALSE} preserves legacy \code{fit_afl_ridge_xscore_geo_att_def()}).}
+
+\item{joint_family}{Scoring family when \code{use_joint_ridge = TRUE} (default
+\code{"poisson"}).}
+
+\item{joint_xscore_weight}{xScore blend weight when \code{use_joint_ridge = TRUE}
+(default \code{JOINT_TEAM_XSCORE_WEIGHT}).}
+
+\item{joint_halflife_days}{Time-decay half-life in days when
+\code{use_joint_ridge = TRUE} (default \code{JOINT_TEAM_HALFLIFE_DAYS}).}
+
+\item{joint_lambda_team}{Team Ridge penalty when \code{use_joint_ridge = TRUE}
+(default \code{JOINT_TEAM_LAMBDA}).}
+
+\item{joint_include_venue_travel}{Include interstate/venue covariates when
+\code{use_joint_ridge = TRUE} (default \code{TRUE}).}
 }
 \value{
 A \code{data.table} preserving \code{matches_df} row order with \code{total_pts},
-\code{lg_ewma_tot}, and the nine model feature columns.
+\code{lg_ewma_tot}, and the nine model feature columns (plus joint columns when
+\code{use_joint_ridge = TRUE}).
 }
 \description{
 Constructs a zero-leakage match-level feature table around a causal

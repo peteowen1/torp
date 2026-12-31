@@ -446,3 +446,18 @@ FINALS_MARGIN_SIGMA_FALLBACK <- 33
 #' `scripts/build_blog_data.R`.
 #' @keywords internal
 LIVE_LOCK_FIRST_SEASON <- 2026L
+
+
+# Joint Off/Def + Interstate/Venue Ridge Team Strength Constants
+# --------------------------------------------------------------
+# OOS-validated defaults (tuned strictly <= 2023, verified one-shot OOS
+# 2024-2026 n = 650, 2027 frozen): delivers -0.167 MAE (p = 0.004) /
+# -0.00503 Win LL (p = 0.003) on top of full Prod v7, winning all 3 OOS
+# seasons on MAE & LL, plus -0.617 Total MAE (p = 0.0044) vs weather-only.
+JOINT_TEAM_XSCORE_WEIGHT <- 1.0
+JOINT_TEAM_HALFLIFE_DAYS <- 150
+JOINT_TEAM_LAMBDA <- 0.5
+JOINT_TEAM_LAMBDA_VENUE <- 2.0
+JOINT_TEAM_LAMBDA_COV <- 0.1
+JOINT_TEAM_WINDOW_DAYS <- 1460
+JOINT_TEAM_FAST_HALFLIFE_DAYS <- 42

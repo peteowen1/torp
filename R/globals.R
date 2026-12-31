@@ -656,5 +656,14 @@ utils::globalVariables(c(
   ".home_blend", ".away_blend", ".pr", ".wd", ".hu", ".tp", ".roof_w",
   ".pr_j", ".wd_j", ".hu_j", ".tp_j", ".rf_j", "eff_rain", "eff_humid",
   "log_rain", "outdoor_night", "lineup_fin_tot_pts", "abs_pm", ".apm",
-  "lg_ewma_tot", "blend_team_del", "total_pts"
+  "lg_ewma_tot", "blend_team_del", "total_pts", "venue_state"
+))
+
+# Joint Off/Def + Interstate/Venue Ridge team strength (R/joint_team_strength.R)
+utils::globalVariables(c(
+  ".wf_row_id", ".grp_s", ".grp_r", ".grp_key", ".venue_norm", ".venue_raw", ".venue_st",
+  ".hi", ".ai", ".yh", ".ya", ".is_upcoming", ".has_mid",
+  "home_joint_off", "home_joint_def", "away_joint_off", "away_joint_def",
+  "joint_pred_home", "joint_pred_away", "joint_pred_margin", "joint_pred_total",
+  "joint_off_diff", "joint_def_diff", "joint_net_diff", "joint_fast_diff"
 ))
