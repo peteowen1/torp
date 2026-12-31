@@ -50,12 +50,17 @@ compute_afl_lineup_continuity <- function(teams_df,
   )], by = "match_id")
   md_u <- md_u[!is.na(match_date)]
 
+  has_lp <- "lineup_position" %in% names(tm)
   tm_u <- unique(tm[, .(
     match_id = as.character(match_id),
     team_name = as.character(team_name),
     team_type = tolower(as.character(team_type)),
-    player_id = as.character(player_id)
+    player_id = as.character(player_id),
+    lineup_pos = if (has_lp) toupper(trimws(as.character(lineup_position))) else NA_character_
   )])
+  # Exclude non-playing emergencies (present in teams_2024+ sheets) so only active Named-22/23 players count
+  tm_u <- tm_u[is.na(lineup_pos) | lineup_pos != "EMERG"]
+  tm_u[, lineup_pos := NULL]
   tm_u <- merge(tm_u, md_u, by = "match_id", all.x = FALSE)
   if (nrow(tm_u) == 0L) return(data.table::data.table())
   data.table::setorderv(tm_u, c("team_name", "match_date", "match_id"))

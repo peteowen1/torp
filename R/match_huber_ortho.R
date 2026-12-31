@@ -297,7 +297,8 @@ build_afl_huber_ortho_features <- function(preds_df,
   if (nrow(m_hist) > 0L && !is.null(xg_df) && nrow(xg_df) > 0L) {
     xg <- data.table::as.data.table(xg_df)
     xg_mid <- intersect(c("match_id", "providerId"), names(xg))[1L]
-    xg_diff <- intersect(c("xscore_diff", "xmargin"), names(xg))[1L]
+    # Prefer Track A player-blind xscore_geo_diff (shot_v2) over legacy xscore_diff
+    xg_diff <- intersect(c("xscore_geo_diff", "xscore_diff", "xmargin"), names(xg))[1L]
     if (!is.na(xg_mid) && !is.na(xg_diff)) {
       xg_u <- unique(data.table::data.table(
         match_id = as.character(xg[[xg_mid]]),
@@ -330,11 +331,14 @@ build_afl_huber_ortho_features <- function(preds_df,
       ev[!is.na(.mdate), .(match_id, match_date = .mdate)]
     )), by = "match_id")
     if (nrow(md_all) > 0L) {
-      tm_norm <- data.table::as.data.table(teams_df)[, .(
-        match_id  = as.character(match_id),
-        team_name = torp_replace_teams(as.character(team_name)),
-        team_type = tolower(as.character(team_type)),
-        player_id = as.character(player_id)
+      tm_in <- data.table::as.data.table(teams_df)
+      has_lp <- "lineup_position" %in% names(tm_in)
+      tm_norm <- tm_in[, .(
+        match_id        = as.character(match_id),
+        team_name       = torp_replace_teams(as.character(team_name)),
+        team_type       = tolower(as.character(team_type)),
+        player_id       = as.character(player_id),
+        lineup_position = if (has_lp) as.character(lineup_position) else NA_character_
       )]
       cont_dt <- compute_afl_lineup_continuity(
         tm_norm, md_all,
@@ -463,6 +467,10 @@ build_afl_huber_ortho_features <- function(preds_df,
 #' @param scale_grid Candidate overall logit temperature scales.
 #' @param late_rounds Integer range of late regular-season rounds where H3
 #'   shrinkage applies (default `17:24`).
+#' @param h3_shrink_only If `TRUE` (default), constrains the H3 late-season
+#'   logit slope `beta_h3["late_lgt"] <= 0.0` during CV and final fitting so the
+#'   late-season layer can only shrink (never stretch) heavy-favorite logits in
+#'   `R17-R24` when training seasons are small.
 #' @param verbose If `TRUE`, emit CV diagnostics via `cli::cli_inform()`.
 #' @return An S3 object of class `"afl_huber_ortho_head"`.
 #' @export
@@ -474,6 +482,7 @@ fit_afl_huber_ortho_head <- function(train_df,
                                      slope_grid = seq(0.6, 2.4, by = 0.2),
                                      scale_grid = c(0.95, 1.00, 1.05, 1.10),
                                      late_rounds = 17:24,
+                                     h3_shrink_only = TRUE,
                                      verbose = FALSE) {
   df <- data.table::copy(data.table::as.data.table(train_df))
   if (nrow(df) < 20L) {
@@ -571,12 +580,14 @@ fit_afl_huber_ortho_head <- function(train_df,
       tr_idx <- setdiff(seq_len(nrow(bin)), va_idx)
       if (length(tr_idx) == 0L || length(va_idx) == 0L) next
       b <- .fit_offset_logit_l2(bh3$lgt[tr_idx], bh3$X[tr_idx, , drop = FALSE], yb[tr_idx], lam)
+      if (isTRUE(h3_shrink_only)) b[1L] <- min(0.0, b[1L])
       oof_p[va_idx] <- .clip_ortho_prob(stats::plogis(bh3$lgt[va_idx] + as.numeric(bh3$X[va_idx, , drop = FALSE] %*% b)))
     }
     mean(-(yb * log(oof_p) + (1.0 - yb) * log(1.0 - oof_p)))
   }, numeric(1L))
   best_lam_h3 <- lam_h3_grid[which.min(cv_h3)]
   beta_h3 <- .fit_offset_logit_l2(bh3$lgt, bh3$X, yb, best_lam_h3)
+  if (isTRUE(h3_shrink_only)) beta_h3[1L] <- min(0.0, beta_h3[1L])
   names(beta_h3) <- colnames(bh3$X)
 
   lgt_h3_oof <- bh3$lgt
@@ -584,6 +595,7 @@ fit_afl_huber_ortho_head <- function(train_df,
     tr_idx <- setdiff(seq_len(nrow(bin)), va_idx)
     if (length(tr_idx) == 0L || length(va_idx) == 0L) next
     b <- .fit_offset_logit_l2(bh3$lgt[tr_idx], bh3$X[tr_idx, , drop = FALSE], yb[tr_idx], best_lam_h3)
+    if (isTRUE(h3_shrink_only)) b[1L] <- min(0.0, b[1L])
     lgt_h3_oof[va_idx] <- bh3$lgt[va_idx] + as.numeric(bh3$X[va_idx, , drop = FALSE] %*% b)
   }
 

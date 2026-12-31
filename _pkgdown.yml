@@ -218,6 +218,9 @@ reference:
       - compute_afl_late_out_features
       - price_afl_derivatives
       - predict_afl_total_points
+      - build_afl_total_points_features
+      - fit_afl_total_points_model
+      - predict_afl_total_points_model
       - price_afl_inplay_quarter
       - match-shot-v2-features
       - compute_afl_lineup_finishing_skill
