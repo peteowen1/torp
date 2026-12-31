@@ -225,6 +225,10 @@ reference:
       - match-shot-v2-features
       - compute_afl_lineup_finishing_skill
       - fit_afl_ridge_xscore_geo_att_def
+      - joint-team-strength
+      - fit_afl_joint_team_strength
+      - predict_afl_joint_match
+      - compute_afl_joint_team_walkforward
 
   - title: Model Validation
     desc: Evaluate model performance, calibration, and drift

@@ -217,9 +217,26 @@ NULL
 #' @param window_matches Rolling lineup overlap window in matches (default `4L`).
 #' @param conv_alpha EWMA smoothing weight for shot accuracy reversion (default `0.22`).
 #' @param conv_min_games Minimum prior games before emitting `conv_luck_diff` (default `3L`).
+#' @param use_joint_ridge If `TRUE`, replaces the margin-only two-horizon Ridge
+#'   with the OOS-validated Joint Off/Def + Interstate/Venue Ridge
+#'   ([fit_afl_joint_team_strength()]) for `ridge_margin` and `ridge_fast_diff`,
+#'   and appends `joint_off_diff`, `joint_def_diff`, `joint_net_diff`, and
+#'   `joint_pred_total` (default `FALSE` preserves legacy behavior).
+#' @param joint_family Scoring family when `use_joint_ridge = TRUE` (default
+#'   `"poisson"`).
+#' @param joint_xscore_weight xScore blend weight when `use_joint_ridge = TRUE`
+#'   (default `JOINT_TEAM_XSCORE_WEIGHT`).
+#' @param joint_halflife_days Time-decay half-life in days when
+#'   `use_joint_ridge = TRUE` (default `JOINT_TEAM_HALFLIFE_DAYS`).
+#' @param joint_lambda_team Team Ridge penalty when `use_joint_ridge = TRUE`
+#'   (default `JOINT_TEAM_LAMBDA`).
+#' @param joint_include_venue_travel Include interstate/venue covariates when
+#'   `use_joint_ridge = TRUE` (default `TRUE`).
 #' @return A `data.table` with all columns of `preds_df` (same row count and
 #'   row order) plus `ridge_margin`, `ridge_resid`, `ridge_fast_diff`,
-#'   `conv_luck_diff`, `cont4_diff`, `rook_diff`, `exp_diff`, and `epr_psr_diff`.
+#'   `conv_luck_diff`, `cont4_diff`, `rook_diff`, `exp_diff`, and `epr_psr_diff`
+#'   (plus `joint_off_diff`, `joint_def_diff`, `joint_net_diff`, and
+#'   `joint_pred_total` when `use_joint_ridge = TRUE`).
 #' @export
 build_afl_huber_ortho_features <- function(preds_df,
                                            results_df,
@@ -233,7 +250,13 @@ build_afl_huber_ortho_features <- function(preds_df,
                                            rookie_games = 10L,
                                            window_matches = 4L,
                                            conv_alpha = 0.22,
-                                           conv_min_games = 3L) {
+                                           conv_min_games = 3L,
+                                           use_joint_ridge = FALSE,
+                                           joint_family = "poisson",
+                                           joint_xscore_weight = JOINT_TEAM_XSCORE_WEIGHT,
+                                           joint_halflife_days = JOINT_TEAM_HALFLIFE_DAYS,
+                                           joint_lambda_team = JOINT_TEAM_LAMBDA,
+                                           joint_include_venue_travel = TRUE) {
   ev <- data.table::copy(data.table::as.data.table(preds_df))
   n_ev <- nrow(ev)
   if (n_ev == 0L) {
@@ -248,11 +271,15 @@ build_afl_huber_ortho_features <- function(preds_df,
   ev[, .home_norm := torp_replace_teams(as.character(home_team))]
   ev[, .away_norm := torp_replace_teams(as.character(away_team))]
   ev[, .mdate := .parse_match_date_col(ev)]
+  ev_ven_col <- intersect(c("venue_name", "venue"), names(ev))[1L]
+  ev[, .venue_raw := if (!is.na(ev_ven_col)) as.character(ev[[ev_ven_col]]) else rep("", .N)]
+  ev[, .venue_st := if ("venue_state" %in% names(ev)) as.character(ev$venue_state) else rep(NA_character_, .N)]
 
   # Drop pre-existing feature columns so joins never create .x/.y suffixes
   drop_existing <- intersect(
     c("ridge_margin", "ridge_resid", "ridge_fast_diff",
-      "conv_luck_diff", "cont4_diff", "rook_diff", "exp_diff", "epr_psr_diff"),
+      "conv_luck_diff", "cont4_diff", "rook_diff", "exp_diff", "epr_psr_diff",
+      if (isTRUE(use_joint_ridge)) c("joint_off_diff", "joint_def_diff", "joint_net_diff", "joint_pred_total")),
     names(ev)
   )
   if (length(drop_existing) > 0L) {
@@ -265,8 +292,14 @@ build_afl_huber_ortho_features <- function(preds_df,
     match_date = as.Date(character(0L)),
     home_team = character(0L),
     away_team = character(0L),
+    home_score = numeric(0L),
+    away_score = numeric(0L),
+    venue_name = character(0L),
+    venue_state = character(0L),
     margin = numeric(0L),
     xmargin = numeric(0L),
+    home_xscore = numeric(0L),
+    away_xscore = numeric(0L),
     home_xmargin = numeric(0L)
   )
 
@@ -276,20 +309,29 @@ build_afl_huber_ortho_features <- function(preds_df,
     h_col <- intersect(c("home_team_name", "home_team"), names(res))[1L]
     a_col <- intersect(c("away_team_name", "away_team"), names(res))[1L]
     if (!is.na(mid_col) && !is.na(h_col) && !is.na(a_col)) {
+      res_hs <- if ("home_score" %in% names(res)) as.numeric(res$home_score) else rep(NA_real_, nrow(res))
+      res_as <- if ("away_score" %in% names(res)) as.numeric(res$away_score) else rep(NA_real_, nrow(res))
       res_margin <- if ("margin" %in% names(res)) {
         as.numeric(res$margin)
       } else if (all(c("home_score", "away_score") %in% names(res))) {
-        as.numeric(res$home_score) - as.numeric(res$away_score)
+        res_hs - res_as
       } else {
         rep(NA_real_, nrow(res))
       }
+      r_ven_col <- intersect(c("venue_name", "venue"), names(res))[1L]
+      res_ven <- if (!is.na(r_ven_col)) as.character(res[[r_ven_col]]) else rep("", nrow(res))
+      res_vst <- if ("venue_state" %in% names(res)) as.character(res$venue_state) else rep(NA_character_, nrow(res))
       res_date <- .parse_match_date_col(res)
       m_hist <- unique(data.table::data.table(
-        match_id   = as.character(res[[mid_col]]),
-        match_date = res_date,
-        home_team  = torp_replace_teams(as.character(res[[h_col]])),
-        away_team  = torp_replace_teams(as.character(res[[a_col]])),
-        margin     = res_margin
+        match_id    = as.character(res[[mid_col]]),
+        match_date  = res_date,
+        home_team   = torp_replace_teams(as.character(res[[h_col]])),
+        away_team   = torp_replace_teams(as.character(res[[a_col]])),
+        home_score  = res_hs,
+        away_score  = res_as,
+        venue_name  = res_ven,
+        venue_state = res_vst,
+        margin      = res_margin
       )[is.finite(margin) & !is.na(match_date)], by = "match_id")
     }
   }
@@ -299,27 +341,44 @@ build_afl_huber_ortho_features <- function(preds_df,
     xg_mid <- intersect(c("match_id", "providerId"), names(xg))[1L]
     # Prefer Track A player-blind xscore_geo_diff (shot_v2) over legacy xscore_diff
     xg_diff <- intersect(c("xscore_geo_diff", "xscore_diff", "xmargin"), names(xg))[1L]
-    if (!is.na(xg_mid) && !is.na(xg_diff)) {
+    xg_hx <- intersect(c("home_xscore_geo", "home_xscore"), names(xg))[1L]
+    xg_ax <- intersect(c("away_xscore_geo", "away_xscore"), names(xg))[1L]
+    if (!is.na(xg_mid) && (!is.na(xg_diff) || (!is.na(xg_hx) && !is.na(xg_ax)))) {
       xg_u <- unique(data.table::data.table(
-        match_id = as.character(xg[[xg_mid]]),
-        xmargin  = as.numeric(xg[[xg_diff]])
+        match_id    = as.character(xg[[xg_mid]]),
+        xmargin     = if (!is.na(xg_diff)) as.numeric(xg[[xg_diff]]) else rep(NA_real_, nrow(xg)),
+        home_xscore = if (!is.na(xg_hx)) as.numeric(xg[[xg_hx]]) else rep(NA_real_, nrow(xg)),
+        away_xscore = if (!is.na(xg_ax)) as.numeric(xg[[xg_ax]]) else rep(NA_real_, nrow(xg))
       ), by = "match_id")
       m_hist <- merge(m_hist, xg_u, by = "match_id", all.x = TRUE)
     } else {
-      m_hist[, xmargin := NA_real_]
+      m_hist[, `:=`(xmargin = NA_real_, home_xscore = NA_real_, away_xscore = NA_real_)]
     }
   } else {
-    m_hist[, xmargin := NA_real_]
+    m_hist[, `:=`(xmargin = NA_real_, home_xscore = NA_real_, away_xscore = NA_real_)]
   }
   m_hist[, home_xmargin := data.table::fifelse(
     is.finite(xmargin), 0.65 * xmargin + 0.35 * margin, margin
   )]
 
-  # Backfill missing ev$.mdate from m_hist if needed
+  # Backfill missing ev$.mdate / venue from m_hist if needed
   if (nrow(m_hist) > 0L && anyNA(ev$.mdate)) {
     md_map <- stats::setNames(m_hist$match_date, m_hist$match_id)
     miss <- is.na(ev$.mdate)
     ev[miss, .mdate := unname(md_map[match_id])]
+  }
+  if (nrow(m_hist) > 0L && isTRUE(use_joint_ridge)) {
+    v_miss <- !nzchar(ev$.venue_raw) | is.na(ev$.venue_raw)
+    if (any(v_miss)) {
+      v_map <- stats::setNames(m_hist$venue_name, m_hist$match_id)
+      cand_v <- unname(v_map[ev$match_id[v_miss]])
+      ev[v_miss, .venue_raw := ifelse(is.na(cand_v), "", cand_v)]
+    }
+    vs_miss <- is.na(ev$.venue_st) | !nzchar(ev$.venue_st)
+    if (any(vs_miss)) {
+      vs_map <- stats::setNames(m_hist$venue_state, m_hist$match_id)
+      ev[vs_miss, .venue_st := unname(vs_map[match_id])]
+    }
   }
 
   # 2. Strictly-causal lineup continuity & rookie share (cont4_diff, rook_diff, exp_diff)
@@ -384,53 +443,117 @@ build_afl_huber_ortho_features <- function(preds_df,
     }
   }
 
-  # 4. Strictly-causal weekly Two-Horizon Ridge xScore (as_of_date = d0 - 1L)
+  # 4. Strictly-causal weekly Ridge xScore (margin-only legacy OR joint Off/Def + Interstate/Venue)
   ev[, `:=`(ridge_margin = NA_real_, ridge_fast_diff = NA_real_)]
+  if (isTRUE(use_joint_ridge)) {
+    ev[, `:=`(
+      joint_off_diff = NA_real_, joint_def_diff = NA_real_,
+      joint_net_diff = NA_real_, joint_pred_total = NA_real_
+    )]
+  }
   valid_dates <- ev$.mdate[!is.na(ev$.mdate)]
   if (nrow(m_hist) >= 10L && length(valid_dates) > 0L) {
     d_min <- min(valid_dates)
     d_max <- max(valid_dates)
     step_str <- paste(as.integer(max(1L, ridge_step_days)), "days")
     wks <- seq(d_min, d_max, by = step_str)
-    r_parts <- lapply(seq_along(wks), function(i) {
-      d0 <- wks[i]
-      d1 <- if (i < length(wks)) wks[i + 1L] else d_max + 1L
-      sub_idx <- which(!is.na(ev$.mdate) & ev$.mdate >= d0 & ev$.mdate < d1)
-      if (length(sub_idx) == 0L) return(NULL)
-      fit <- fit_afl_ridge_xscore(
-        m_hist,
-        as_of_date = d0 - 1L,
-        hl_fast    = hl_fast,
-        hl_slow    = hl_slow,
-        w_fast     = w_fast,
-        lambda     = ridge_lambda
-      )
-      rt <- fit$ratings
-      if (nrow(rt) == 0L) {
-        return(data.table::data.table(
-          .ortho_row_id   = ev$.ortho_row_id[sub_idx],
-          ridge_margin    = rep(as.numeric(fit$hga_base), length(sub_idx)),
-          ridge_fast_diff = rep(0.0, length(sub_idx))
-        ))
+    if (isTRUE(use_joint_ridge)) {
+      prev_fit <- NULL
+      r_parts <- vector("list", length(wks))
+      for (i in seq_along(wks)) {
+        d0 <- wks[i]
+        d1 <- if (i < length(wks)) wks[i + 1L] else d_max + 1L
+        sub_idx <- which(!is.na(ev$.mdate) & ev$.mdate >= d0 & ev$.mdate < d1)
+        if (length(sub_idx) == 0L) next
+        fit <- fit_afl_joint_team_strength(
+          m_hist,
+          as_of_date           = d0 - 1L,
+          family               = joint_family,
+          xscore_weight        = joint_xscore_weight,
+          halflife_days        = joint_halflife_days,
+          lambda_team          = joint_lambda_team,
+          include_venue_travel = joint_include_venue_travel,
+          warm_start           = prev_fit
+        )
+        if (fit$n_matches >= 6L) prev_fit <- fit
+        inter <- .joint_resolve_interstate(
+          home_team   = ev$.home_norm[sub_idx],
+          away_team   = ev$.away_norm[sub_idx],
+          venue       = ev$.venue_raw[sub_idx],
+          venue_state = ev$.venue_st[sub_idx]
+        )
+        pr <- predict_afl_joint_match(
+          fit             = fit,
+          home_team       = ev$.home_norm[sub_idx],
+          away_team       = ev$.away_norm[sub_idx],
+          venue           = ev$.venue_raw[sub_idx],
+          home_interstate = inter$home_interstate,
+          away_interstate = inter$away_interstate
+        )
+        r_parts[[i]] <- data.table::data.table(
+          .ortho_row_id    = ev$.ortho_row_id[sub_idx],
+          ridge_margin     = pr$joint_pred_margin,
+          ridge_fast_diff  = pr$joint_fast_diff,
+          joint_off_diff   = pr$joint_off_diff,
+          joint_def_diff   = pr$joint_def_diff,
+          joint_net_diff   = pr$joint_net_diff,
+          joint_pred_total = pr$joint_pred_total
+        )
       }
-      ih <- match(ev$.home_norm[sub_idx], rt$team)
-      ia <- match(ev$.away_norm[sub_idx], rt$team)
-      data.table::data.table(
-        .ortho_row_id   = ev$.ortho_row_id[sub_idx],
-        ridge_margin    = (ifelse(is.na(ih), 0.0, rt$ridge_xrating[ih]) -
-                           ifelse(is.na(ia), 0.0, rt$ridge_xrating[ia])) + fit$hga_base,
-        ridge_fast_diff = ifelse(is.na(ih), 0.0, rt$ridge_form_delta[ih]) -
-                          ifelse(is.na(ia), 0.0, rt$ridge_form_delta[ia])
-      )
-    })
-    r_all <- data.table::rbindlist(r_parts)
-    if (nrow(r_all) > 0L) {
-      idx <- match(ev$.ortho_row_id, r_all$.ortho_row_id)
-      hit <- !is.na(idx)
-      ev[hit, `:=`(
-        ridge_margin    = r_all$ridge_margin[idx[hit]],
-        ridge_fast_diff = r_all$ridge_fast_diff[idx[hit]]
-      )]
+      r_all <- data.table::rbindlist(r_parts)
+      if (nrow(r_all) > 0L) {
+        idx <- match(ev$.ortho_row_id, r_all$.ortho_row_id)
+        hit <- !is.na(idx)
+        ev[hit, `:=`(
+          ridge_margin     = r_all$ridge_margin[idx[hit]],
+          ridge_fast_diff  = r_all$ridge_fast_diff[idx[hit]],
+          joint_off_diff   = r_all$joint_off_diff[idx[hit]],
+          joint_def_diff   = r_all$joint_def_diff[idx[hit]],
+          joint_net_diff   = r_all$joint_net_diff[idx[hit]],
+          joint_pred_total = r_all$joint_pred_total[idx[hit]]
+        )]
+      }
+    } else {
+      r_parts <- lapply(seq_along(wks), function(i) {
+        d0 <- wks[i]
+        d1 <- if (i < length(wks)) wks[i + 1L] else d_max + 1L
+        sub_idx <- which(!is.na(ev$.mdate) & ev$.mdate >= d0 & ev$.mdate < d1)
+        if (length(sub_idx) == 0L) return(NULL)
+        fit <- fit_afl_ridge_xscore(
+          m_hist,
+          as_of_date = d0 - 1L,
+          hl_fast    = hl_fast,
+          hl_slow    = hl_slow,
+          w_fast     = w_fast,
+          lambda     = ridge_lambda
+        )
+        rt <- fit$ratings
+        if (nrow(rt) == 0L) {
+          return(data.table::data.table(
+            .ortho_row_id   = ev$.ortho_row_id[sub_idx],
+            ridge_margin    = rep(as.numeric(fit$hga_base), length(sub_idx)),
+            ridge_fast_diff = rep(0.0, length(sub_idx))
+          ))
+        }
+        ih <- match(ev$.home_norm[sub_idx], rt$team)
+        ia <- match(ev$.away_norm[sub_idx], rt$team)
+        data.table::data.table(
+          .ortho_row_id   = ev$.ortho_row_id[sub_idx],
+          ridge_margin    = (ifelse(is.na(ih), 0.0, rt$ridge_xrating[ih]) -
+                             ifelse(is.na(ia), 0.0, rt$ridge_xrating[ia])) + fit$hga_base,
+          ridge_fast_diff = ifelse(is.na(ih), 0.0, rt$ridge_form_delta[ih]) -
+                            ifelse(is.na(ia), 0.0, rt$ridge_form_delta[ia])
+        )
+      })
+      r_all <- data.table::rbindlist(r_parts)
+      if (nrow(r_all) > 0L) {
+        idx <- match(ev$.ortho_row_id, r_all$.ortho_row_id)
+        hit <- !is.na(idx)
+        ev[hit, `:=`(
+          ridge_margin    = r_all$ridge_margin[idx[hit]],
+          ridge_fast_diff = r_all$ridge_fast_diff[idx[hit]]
+        )]
+      }
     }
   }
 
@@ -439,7 +562,7 @@ build_afl_huber_ortho_features <- function(preds_df,
   ev[, epr_psr_diff := .get_ortho_col_raw(ev, "epr_psr_diff")]
 
   data.table::setorderv(ev, ".ortho_row_id")
-  ev[, c(".ortho_row_id", ".home_norm", ".away_norm", ".mdate") := NULL]
+  ev[, c(".ortho_row_id", ".home_norm", ".away_norm", ".mdate", ".venue_raw", ".venue_st") := NULL]
   ev[]
 }
 

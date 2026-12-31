@@ -17,7 +17,13 @@ build_afl_huber_ortho_features(
   rookie_games = 10L,
   window_matches = 4L,
   conv_alpha = 0.22,
-  conv_min_games = 3L
+  conv_min_games = 3L,
+  use_joint_ridge = FALSE,
+  joint_family = "poisson",
+  joint_xscore_weight = JOINT_TEAM_XSCORE_WEIGHT,
+  joint_halflife_days = JOINT_TEAM_HALFLIFE_DAYS,
+  joint_lambda_team = JOINT_TEAM_LAMBDA,
+  joint_include_venue_travel = TRUE
 )
 }
 \arguments{
@@ -51,11 +57,34 @@ xScore refits (default \code{7L}).}
 \item{conv_alpha}{EWMA smoothing weight for shot accuracy reversion (default \code{0.22}).}
 
 \item{conv_min_games}{Minimum prior games before emitting \code{conv_luck_diff} (default \code{3L}).}
+
+\item{use_joint_ridge}{If \code{TRUE}, replaces the margin-only two-horizon Ridge
+with the OOS-validated Joint Off/Def + Interstate/Venue Ridge
+(\code{\link[=fit_afl_joint_team_strength]{fit_afl_joint_team_strength()}}) for \code{ridge_margin} and \code{ridge_fast_diff},
+and appends \code{joint_off_diff}, \code{joint_def_diff}, \code{joint_net_diff}, and
+\code{joint_pred_total} (default \code{FALSE} preserves legacy behavior).}
+
+\item{joint_family}{Scoring family when \code{use_joint_ridge = TRUE} (default
+\code{"poisson"}).}
+
+\item{joint_xscore_weight}{xScore blend weight when \code{use_joint_ridge = TRUE}
+(default \code{JOINT_TEAM_XSCORE_WEIGHT}).}
+
+\item{joint_halflife_days}{Time-decay half-life in days when
+\code{use_joint_ridge = TRUE} (default \code{JOINT_TEAM_HALFLIFE_DAYS}).}
+
+\item{joint_lambda_team}{Team Ridge penalty when \code{use_joint_ridge = TRUE}
+(default \code{JOINT_TEAM_LAMBDA}).}
+
+\item{joint_include_venue_travel}{Include interstate/venue covariates when
+\code{use_joint_ridge = TRUE} (default \code{TRUE}).}
 }
 \value{
 A \code{data.table} with all columns of \code{preds_df} (same row count and
 row order) plus \code{ridge_margin}, \code{ridge_resid}, \code{ridge_fast_diff},
-\code{conv_luck_diff}, \code{cont4_diff}, \code{rook_diff}, \code{exp_diff}, and \code{epr_psr_diff}.
+\code{conv_luck_diff}, \code{cont4_diff}, \code{rook_diff}, \code{exp_diff}, and \code{epr_psr_diff}
+(plus \code{joint_off_diff}, \code{joint_def_diff}, \code{joint_net_diff}, and
+\code{joint_pred_total} when \code{use_joint_ridge = TRUE}).
 }
 \description{
 Computes the seven pre-game orthogonal differentials required by

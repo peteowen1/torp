@@ -428,3 +428,97 @@ AFL_TEAM_COLORS2 <- c(
   "West Coast Eagles"         = "#F2A900",
   "Western Bulldogs"          = "#E21937"
 )
+
+
+# Team Home State & Venue State Lookups (Internal)
+# ------------------------------------------------
+# Used by joint_team_strength.R to derive interstate travel indicators when
+# explicit home_interstate / away_interstate or venue_state columns are absent.
+# Keys match canonical torp_replace_teams() and torp_replace_venues() outputs.
+
+AFL_TEAM_HOME_STATE <- c(
+  "Adelaide Crows"            = "SA",
+  "Brisbane Lions"            = "QLD",
+  "Carlton Blues"             = "VIC",
+  "Collingwood Magpies"       = "VIC",
+  "Essendon Bombers"          = "VIC",
+  "Fremantle Dockers"         = "WA",
+  "Geelong Cats"              = "VIC",
+  "Gold Coast Suns"           = "QLD",
+  "GWS Giants"                = "NSW",
+  "Hawthorn Hawks"            = "VIC",
+  "Melbourne Demons"          = "VIC",
+  "North Melbourne Kangaroos" = "VIC",
+  "Port Adelaide Power"       = "SA",
+  "Richmond Tigers"           = "VIC",
+  "St Kilda Saints"           = "VIC",
+  "Sydney Swans"              = "NSW",
+  "West Coast Eagles"         = "WA",
+  "Western Bulldogs"          = "VIC"
+)
+
+AFL_VENUE_STATE <- c(
+  # Victoria
+  "M.C.G."             = "VIC",
+  "MCG"                = "VIC",
+  "Docklands"          = "VIC",
+  "Marvel Stadium"     = "VIC",
+  "Kardinia Park"      = "VIC",
+  "GMHBA Stadium"      = "VIC",
+  "Eureka Stadium"     = "VIC",
+  "Mars Stadium"       = "VIC",
+  "Princes Park"       = "VIC",
+  "IKON Park"          = "VIC",
+  "Whitten Oval"       = "VIC",
+  "Casey Fields"       = "VIC",
+  "RSEA Park"          = "VIC",
+  "Moorabbin Oval"     = "VIC",
+  # South Australia
+  "Adelaide Oval"      = "SA",
+  "Norwood Oval"       = "SA",
+  "Summit Sports Park" = "SA",
+  "Adelaide Hills"     = "SA",
+  "Barossa Park"       = "SA",
+  "Football Park"      = "SA",
+  "Alberton Oval"      = "SA",
+  # Queensland
+  "Gabba"              = "QLD",
+  "Carrara"            = "QLD",
+  "People First Stadium" = "QLD",
+  "Cazalys Stadium"    = "QLD",
+  "Riverway Stadium"   = "QLD",
+  "Brighton Homes Arena" = "QLD",
+  # Western Australia
+  "Perth Stadium"      = "WA",
+  "Optus Stadium"      = "WA",
+  "Hands Oval"         = "WA",
+  "Subiaco"            = "WA",
+  "Fremantle Oval"     = "WA",
+  # New South Wales
+  "S.C.G."             = "NSW",
+  "SCG"                = "NSW",
+  "Sydney Showground"  = "NSW",
+  "ENGIE Stadium"      = "NSW",
+  "Stadium Australia"  = "NSW",
+  "ANZ Stadium"        = "NSW",
+  "Blacktown"          = "NSW",
+  "North Sydney Oval"  = "NSW",
+  "Henson Park"        = "NSW",
+  # Australian Capital Territory
+  "Manuka Oval"        = "ACT",
+  "Corroboree Group Oval Manuka" = "ACT",
+  # Tasmania
+  "York Park"          = "TAS",
+  "UTAS Stadium"       = "TAS",
+  "Bellerive Oval"     = "TAS",
+  "Ninja Stadium"      = "TAS",
+  "Blundstone Arena"   = "TAS",
+  # Northern Territory
+  "Marrara Oval"       = "NT",
+  "TIO Stadium"        = "NT",
+  "Traeger Park"       = "NT",
+  "TIO Traeger Park"   = "NT",
+  # International
+  "Wellington"         = "NZ",
+  "Jiangwan Stadium"   = "CN"
+)

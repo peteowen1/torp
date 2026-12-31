@@ -370,8 +370,24 @@ price_afl_inplay_quarter <- function(pred_margin_pre,
 #'   scoring environment anchor (default `60.0`).
 #' @param ridge_step_days Window width in days for weekly strictly-causal Ridge
 #'   attack/defence refits (default `7L`).
+#' @param use_joint_ridge If `TRUE`, computes `blend_team_del` via the
+#'   OOS-validated Joint Off/Def + Interstate/Venue Ridge
+#'   ([fit_afl_joint_team_strength()], `joint_pred_total - lg_ewma_tot`) and
+#'   appends `joint_pred_total`, `joint_pred_margin`, `joint_off_diff`, and
+#'   `joint_def_diff` (default `FALSE` preserves legacy `fit_afl_ridge_xscore_geo_att_def()`).
+#' @param joint_family Scoring family when `use_joint_ridge = TRUE` (default
+#'   `"poisson"`).
+#' @param joint_xscore_weight xScore blend weight when `use_joint_ridge = TRUE`
+#'   (default `JOINT_TEAM_XSCORE_WEIGHT`).
+#' @param joint_halflife_days Time-decay half-life in days when
+#'   `use_joint_ridge = TRUE` (default `JOINT_TEAM_HALFLIFE_DAYS`).
+#' @param joint_lambda_team Team Ridge penalty when `use_joint_ridge = TRUE`
+#'   (default `JOINT_TEAM_LAMBDA`).
+#' @param joint_include_venue_travel Include interstate/venue covariates when
+#'   `use_joint_ridge = TRUE` (default `TRUE`).
 #' @return A `data.table` preserving `matches_df` row order with `total_pts`,
-#'   `lg_ewma_tot`, and the nine model feature columns.
+#'   `lg_ewma_tot`, and the nine model feature columns (plus joint columns when
+#'   `use_joint_ridge = TRUE`).
 #' @export
 build_afl_total_points_features <- function(matches_df,
                                             xg_df = NULL,
@@ -380,7 +396,13 @@ build_afl_total_points_features <- function(matches_df,
                                             kicking_weekly = NULL,
                                             preds_df = NULL,
                                             ewma_halflife = 60.0,
-                                            ridge_step_days = 7L) {
+                                            ridge_step_days = 7L,
+                                            use_joint_ridge = FALSE,
+                                            joint_family = "poisson",
+                                            joint_xscore_weight = JOINT_TEAM_XSCORE_WEIGHT,
+                                            joint_halflife_days = JOINT_TEAM_HALFLIFE_DAYS,
+                                            joint_lambda_team = JOINT_TEAM_LAMBDA,
+                                            joint_include_venue_travel = TRUE) {
   raw <- data.table::as.data.table(matches_df)
   n_in <- nrow(raw)
   if (n_in == 0L) {
@@ -409,6 +431,7 @@ build_afl_total_points_features <- function(matches_df,
   sea <- if ("season" %in% names(raw)) as.integer(raw$season) else suppressWarnings(as.integer(substr(utc_str, 1L, 4L)))
   rnum <- if (!is.na(rn_c)) as.integer(raw[[rn_c]]) else rep(1L, n_in)
   vname <- if (!is.na(ven_c)) as.character(raw[[ven_c]]) else rep("", n_in)
+  vstate <- if ("venue_state" %in% names(raw)) as.character(raw$venue_state) else rep(NA_character_, n_in)
 
   dt <- data.table::data.table(
     .tot_row_id  = seq_len(n_in),
@@ -420,6 +443,7 @@ build_afl_total_points_features <- function(matches_df,
     home_team    = torp_replace_teams(as.character(raw[[ht_c]])),
     away_team    = torp_replace_teams(as.character(raw[[at_c]])),
     venue_name   = vname,
+    venue_state  = vstate,
     home_score   = hs,
     away_score   = as_,
     total_pts    = ifelse(is.finite(hs) & is.finite(as_), hs + as_, NA_real_)
@@ -542,48 +566,120 @@ build_afl_total_points_features <- function(matches_df,
   }
   dt[, lg_ewma_tot := lg_ewma]
 
-  # Weekly strictly-causal 2-sided blended attack/defence Ridge team pace delta
+  # Weekly strictly-causal team pace delta (legacy 2-sided Att/Def OR Joint Off/Def + Interstate/Venue)
   dt[, blend_team_del := 0.0]
-  m_bl <- dt[is.finite(.home_blend) & is.finite(.away_blend) & !is.na(match_date), .(
-    match_date, home_team, away_team,
-    home_xscore_geo = .home_blend, away_xscore_geo = .away_blend
-  )]
-  if (nrow(m_bl) >= 10L && length(dates_u) > 0L) {
-    d_min <- min(dates_u)
-    d_max <- max(dates_u)
-    step_str <- paste(as.integer(max(1L, ridge_step_days)), "days")
-    wks <- seq(d_min, d_max, by = step_str)
-    r_parts <- lapply(seq_along(wks), function(i) {
-      d0 <- wks[i]
-      d1 <- if (i < length(wks)) wks[i + 1L] else d_max + 1L
-      sub_i <- which(!is.na(dt$match_date) & dt$match_date >= d0 & dt$match_date < d1)
-      if (length(sub_i) == 0L) return(NULL)
-      fit <- fit_afl_ridge_xscore_geo_att_def(m_bl, as_of_date = d0 - 1L)
-      rt <- fit$ratings
-      if (nrow(rt) == 0L) {
-        return(data.table::data.table(.tot_row_id = dt$.tot_row_id[sub_i], blend_team_del = 0.0))
+  if (isTRUE(use_joint_ridge)) {
+    dt[, `:=`(
+      joint_pred_total = NA_real_, joint_pred_margin = NA_real_,
+      joint_off_diff = NA_real_, joint_def_diff = NA_real_
+    )]
+    m_jt <- dt[((is.finite(home_score) & is.finite(away_score)) | (is.finite(.hx_geo) & is.finite(.ax_geo))) & !is.na(match_date), .(
+      match_date, home_team, away_team,
+      home_score, away_score,
+      home_xscore = .hx_geo, away_xscore = .ax_geo,
+      venue_name, venue_state
+    )]
+    if (nrow(m_jt) >= 10L && length(dates_u) > 0L) {
+      d_min <- min(dates_u)
+      d_max <- max(dates_u)
+      step_str <- paste(as.integer(max(1L, ridge_step_days)), "days")
+      wks <- seq(d_min, d_max, by = step_str)
+      prev_fit <- NULL
+      r_parts <- vector("list", length(wks))
+      for (i in seq_along(wks)) {
+        d0 <- wks[i]
+        d1 <- if (i < length(wks)) wks[i + 1L] else d_max + 1L
+        sub_i <- which(!is.na(dt$match_date) & dt$match_date >= d0 & dt$match_date < d1)
+        if (length(sub_i) == 0L) next
+        fit <- fit_afl_joint_team_strength(
+          m_jt,
+          as_of_date           = d0 - 1L,
+          family               = joint_family,
+          xscore_weight        = joint_xscore_weight,
+          halflife_days        = joint_halflife_days,
+          lambda_team          = joint_lambda_team,
+          include_venue_travel = joint_include_venue_travel,
+          warm_start           = prev_fit
+        )
+        if (fit$n_matches >= 6L) prev_fit <- fit
+        inter <- .joint_resolve_interstate(
+          home_team   = dt$home_team[sub_i],
+          away_team   = dt$away_team[sub_i],
+          venue       = dt$venue_name[sub_i],
+          venue_state = dt$venue_state[sub_i]
+        )
+        pr <- predict_afl_joint_match(
+          fit             = fit,
+          home_team       = dt$home_team[sub_i],
+          away_team       = dt$away_team[sub_i],
+          venue           = dt$venue_name[sub_i],
+          home_interstate = inter$home_interstate,
+          away_interstate = inter$away_interstate
+        )
+        r_parts[[i]] <- data.table::data.table(
+          .tot_row_id       = dt$.tot_row_id[sub_i],
+          blend_team_del    = pr$joint_pred_total - dt$lg_ewma_tot[sub_i],
+          joint_pred_total  = pr$joint_pred_total,
+          joint_pred_margin = pr$joint_pred_margin,
+          joint_off_diff    = pr$joint_off_diff,
+          joint_def_diff    = pr$joint_def_diff
+        )
       }
-      ih <- match(dt$home_team[sub_i], rt$team)
-      ia <- match(dt$away_team[sub_i], rt$team)
-      ah <- ifelse(is.na(ih), 0.0, rt$xgeo_att[ih])
-      aa <- ifelse(is.na(ia), 0.0, rt$xgeo_att[ia])
-      dh <- ifelse(is.na(ih), 0.0, rt$xgeo_def[ih])
-      da <- ifelse(is.na(ia), 0.0, rt$xgeo_def[ia])
-      data.table::data.table(
-        .tot_row_id    = dt$.tot_row_id[sub_i],
-        blend_team_del = (ah - da) + (aa - dh)
-      )
-    })
-    r_all <- data.table::rbindlist(r_parts)
-    if (nrow(r_all) > 0L) {
-      idx <- match(dt$.tot_row_id, r_all$.tot_row_id)
-      hit <- !is.na(idx)
-      dt[hit, blend_team_del := r_all$blend_team_del[idx[hit]]]
+      r_all <- data.table::rbindlist(r_parts)
+      if (nrow(r_all) > 0L) {
+        idx <- match(dt$.tot_row_id, r_all$.tot_row_id)
+        hit <- !is.na(idx)
+        dt[hit, `:=`(
+          blend_team_del    = r_all$blend_team_del[idx[hit]],
+          joint_pred_total  = r_all$joint_pred_total[idx[hit]],
+          joint_pred_margin = r_all$joint_pred_margin[idx[hit]],
+          joint_off_diff    = r_all$joint_off_diff[idx[hit]],
+          joint_def_diff    = r_all$joint_def_diff[idx[hit]]
+        )]
+      }
+    }
+  } else {
+    m_bl <- dt[is.finite(.home_blend) & is.finite(.away_blend) & !is.na(match_date), .(
+      match_date, home_team, away_team,
+      home_xscore_geo = .home_blend, away_xscore_geo = .away_blend
+    )]
+    if (nrow(m_bl) >= 10L && length(dates_u) > 0L) {
+      d_min <- min(dates_u)
+      d_max <- max(dates_u)
+      step_str <- paste(as.integer(max(1L, ridge_step_days)), "days")
+      wks <- seq(d_min, d_max, by = step_str)
+      r_parts <- lapply(seq_along(wks), function(i) {
+        d0 <- wks[i]
+        d1 <- if (i < length(wks)) wks[i + 1L] else d_max + 1L
+        sub_i <- which(!is.na(dt$match_date) & dt$match_date >= d0 & dt$match_date < d1)
+        if (length(sub_i) == 0L) return(NULL)
+        fit <- fit_afl_ridge_xscore_geo_att_def(m_bl, as_of_date = d0 - 1L)
+        rt <- fit$ratings
+        if (nrow(rt) == 0L) {
+          return(data.table::data.table(.tot_row_id = dt$.tot_row_id[sub_i], blend_team_del = 0.0))
+        }
+        ih <- match(dt$home_team[sub_i], rt$team)
+        ia <- match(dt$away_team[sub_i], rt$team)
+        ah <- ifelse(is.na(ih), 0.0, rt$xgeo_att[ih])
+        aa <- ifelse(is.na(ia), 0.0, rt$xgeo_att[ia])
+        dh <- ifelse(is.na(ih), 0.0, rt$xgeo_def[ih])
+        da <- ifelse(is.na(ia), 0.0, rt$xgeo_def[ia])
+        data.table::data.table(
+          .tot_row_id    = dt$.tot_row_id[sub_i],
+          blend_team_del = (ah - da) + (aa - dh)
+        )
+      })
+      r_all <- data.table::rbindlist(r_parts)
+      if (nrow(r_all) > 0L) {
+        idx <- match(dt$.tot_row_id, r_all$.tot_row_id)
+        hit <- !is.na(idx)
+        dt[hit, blend_team_del := r_all$blend_team_del[idx[hit]]]
+      }
     }
   }
 
   data.table::setorderv(dt, ".tot_row_id")
-  dt[, c(".tot_row_id", "utc_str", ".hx_geo", ".ax_geo", ".home_blend", ".away_blend",
+  dt[, c(".tot_row_id", "utc_str", "venue_state", ".hx_geo", ".ax_geo", ".home_blend", ".away_blend",
          ".pr", ".wd", ".hu", ".tp", ".roof_w") := NULL]
   dt[]
 }
