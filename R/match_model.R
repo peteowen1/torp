@@ -920,6 +920,21 @@ build_prediction_state <- function(week = NULL, weeks = NULL, season = NULL,
 
   .check_match_model_inputs(fixtures, results, teams, torp_df_total)
 
+  # Drop placeholder fixtures with TBD/unseeded team labels (e.g. preseason
+  # finals placeholders like "1st vs 4th" or "Winner of QF1") before resolving
+  # target weeks or building features, so unrated placeholder rows never inject
+  # NA margins/win probabilities into prediction validation.
+  known_teams <- unique(torp_replace_teams(stats::na.omit(torp_df_total$team)))
+  if (length(known_teams) > 0 && all(c("home_team_name", "away_team_name") %in% names(fixtures))) {
+    is_real_team_row <- torp_replace_teams(fixtures$home_team_name) %in% known_teams &
+      torp_replace_teams(fixtures$away_team_name) %in% known_teams
+    n_tbd_fx <- sum(!is_real_team_row, na.rm = TRUE)
+    if (n_tbd_fx > 0) {
+      cli::cli_inform("Dropping {n_tbd_fx} placeholder fixture{?s} with non-club team labels (e.g. unseeded finals)")
+      fixtures <- fixtures[is_real_team_row, , drop = FALSE]
+    }
+  }
+
   # Resolve target weeks
   is_backfill <- identical(weeks, "all")
   if (!is.null(weeks)) {
