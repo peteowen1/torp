@@ -33,6 +33,20 @@ test_that("compute_afl_lineup_continuity is strictly causal and exact", {
   # q1 has 2 prior games, q2,q3,q4 have 1 prior game -> 0.75
   expect_equal(r3$away_rook_share, 0.75)
   expect_equal(r3$rook_diff, -0.50)
+
+  # Adding non-playing EMERG rookies must not alter continuity or rookie share
+  emerg <- data.frame(
+    match_id = c("m1", "m2", "m2", "m3"),
+    team_name = c("Cats", "Cats", "Lions", "Cats"),
+    team_type = c("home", "home", "away", "home"),
+    player_id = c("e1", "e2", "e3", "e4"),
+    lineup_position = rep("EMERG", 4L),
+    stringsAsFactors = FALSE
+  )
+  teams_with_lp <- transform(teams, lineup_position = "MID")
+  res_em <- compute_afl_lineup_continuity(rbind(teams_with_lp, emerg), md, rookie_games = 2L)
+  expect_equal(res_em[match_id == "m2"]$cont1_diff, r2$cont1_diff, tolerance = 1e-12)
+  expect_equal(res_em[match_id == "m3"]$rook_diff, r3$rook_diff, tolerance = 1e-12)
 })
 
 test_that("compute_afl_shot_accuracy_reversion is strictly lagged", {

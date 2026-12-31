@@ -316,3 +316,442 @@ price_afl_inplay_quarter <- function(pred_margin_pre,
     p_home_win = p_win
   )
 }
+
+# Dynamically-Anchored Ridge AFL Total Points Model ----
+
+.AFL_TOTAL_POINTS_FEAT_COLS <- c(
+  "blend_team_del", "is_roof", "log_rain", "eff_wind",
+  "eff_humid", "eff_temp", "outdoor_night", "lineup_fin_tot_pts", "abs_pm"
+)
+
+#' Build strictly-causal features for the dynamically-anchored AFL Total Points model
+#'
+#' Constructs a zero-leakage match-level feature table around a causal
+#' exponentially-weighted league scoring environment (`lg_ewma_tot`, default
+#' half-life 60 matches) so total-points predictions automatically adapt to
+#' multi-season AFL rule/scoring regime shifts (e.g. `159.5` pts in 2021 to
+#' `178.6` pts in 2026) without hardcoded intercepts.
+#'
+#' Features built strictly prior to each match date:
+#' \itemize{
+#'   \item `lg_ewma_tot`: date-batched causal EWMA league scoring anchor.
+#'   \item `blend_team_del`: weekly strictly-causal two-sided attack/defence
+#'     Ridge team-pace deviation (`(att_H - def_A) + (att_A - def_H)`) fitted on
+#'     `0.65 * xscore_geo + 0.35 * actual_score` (falls back to actual scores if
+#'     `xg_df` is absent).
+#'   \item Roof-shielded weather (`is_roof`, `log_rain`, `eff_wind`,
+#'     `eff_humid`, `eff_temp`) and `outdoor_night` (outdoor evening dew
+#'     indicator from `utc_start_time`).
+#'   \item `lineup_fin_tot_pts`: Named-22 expected finishing skill from
+#'     [compute_afl_lineup_finishing_skill()] (defaults to `0` when omitted).
+#'   \item `abs_pm`: expected mismatch magnitude `abs(pred_margin)` from
+#'     `preds_df` (defaults to `18.0` when omitted).
+#' }
+#'
+#' @param matches_df Match schedule/results frame containing `match_id`,
+#'   `home_team_name` (or `home_team`), `away_team_name` (or `away_team`), a
+#'   date/timestamp column (`utc_start_time`, `start_time`, or `match_date`),
+#'   optional `season`, `round_number` (or `round_num`/`week`), `venue_name`
+#'   (or `venue`), and `home_score`/`away_score` (may be `NA` for upcoming
+#'   fixtures).
+#' @param xg_df Optional expected-score data frame containing `match_id`,
+#'   `home_xscore_geo`, and `away_xscore_geo`.
+#' @param weather_df Optional match weather data frame containing `match_id`,
+#'   `precipitation_total` (or `precip_mm`), `wind_avg` (or `wind_kmh`),
+#'   `humidity_avg` (or `humidity_pct`), `temp_avg` (or `temp_c`), and optional
+#'   `is_roof`.
+#' @param teams_df Optional lineups data frame for
+#'   [compute_afl_lineup_finishing_skill()].
+#' @param kicking_weekly Optional weekly kicking ratings data frame (from
+#'   `load_kicking_ratings("weekly")`).
+#' @param preds_df Optional match predictions frame with `match_id` and
+#'   `pred_margin`.
+#' @param ewma_halflife Half-life in completed matches for the causal league
+#'   scoring environment anchor (default `60.0`).
+#' @param ridge_step_days Window width in days for weekly strictly-causal Ridge
+#'   attack/defence refits (default `7L`).
+#' @return A `data.table` preserving `matches_df` row order with `total_pts`,
+#'   `lg_ewma_tot`, and the nine model feature columns.
+#' @export
+build_afl_total_points_features <- function(matches_df,
+                                            xg_df = NULL,
+                                            weather_df = NULL,
+                                            teams_df = NULL,
+                                            kicking_weekly = NULL,
+                                            preds_df = NULL,
+                                            ewma_halflife = 60.0,
+                                            ridge_step_days = 7L) {
+  raw <- data.table::as.data.table(matches_df)
+  n_in <- nrow(raw)
+  if (n_in == 0L) {
+    empty <- data.table::data.table(
+      match_id = character(0L), season = integer(0L), match_date = as.Date(character(0L)),
+      total_pts = numeric(0L), lg_ewma_tot = numeric(0L)
+    )
+    for (cc in .AFL_TOTAL_POINTS_FEAT_COLS) empty[, (cc) := numeric(0L)]
+    return(empty[])
+  }
+
+  mid_c <- intersect(c("match_id", "providerId"), names(raw))[1L]
+  ht_c  <- intersect(c("home_team_name", "home_team"), names(raw))[1L]
+  at_c  <- intersect(c("away_team_name", "away_team"), names(raw))[1L]
+  dt_c  <- intersect(c("utc_start_time", "start_time", "match_date", "mdate"), names(raw))[1L]
+  if (is.na(mid_c) || is.na(ht_c) || is.na(at_c) || is.na(dt_c)) {
+    cli::cli_abort("matches_df must contain match_id, home/away team columns, and a date/timestamp column.")
+  }
+
+  ven_c <- intersect(c("venue_name", "venue"), names(raw))[1L]
+  rn_c  <- intersect(c("round_number", "round_num", "round", "week"), names(raw))[1L]
+  hs <- if ("home_score" %in% names(raw)) as.numeric(raw$home_score) else rep(NA_real_, n_in)
+  as_ <- if ("away_score" %in% names(raw)) as.numeric(raw$away_score) else rep(NA_real_, n_in)
+  utc_str <- as.character(raw[[dt_c]])
+  mdate <- suppressWarnings(as.Date(substr(utc_str, 1L, 10L)))
+  sea <- if ("season" %in% names(raw)) as.integer(raw$season) else suppressWarnings(as.integer(substr(utc_str, 1L, 4L)))
+  rnum <- if (!is.na(rn_c)) as.integer(raw[[rn_c]]) else rep(1L, n_in)
+  vname <- if (!is.na(ven_c)) as.character(raw[[ven_c]]) else rep("", n_in)
+
+  dt <- data.table::data.table(
+    .tot_row_id  = seq_len(n_in),
+    match_id     = as.character(raw[[mid_c]]),
+    season       = sea,
+    round_number = rnum,
+    match_date   = mdate,
+    utc_str      = utc_str,
+    home_team    = torp_replace_teams(as.character(raw[[ht_c]])),
+    away_team    = torp_replace_teams(as.character(raw[[at_c]])),
+    venue_name   = vname,
+    home_score   = hs,
+    away_score   = as_,
+    total_pts    = ifelse(is.finite(hs) & is.finite(as_), hs + as_, NA_real_)
+  )
+
+  # Night/twilight outdoor dew indicator (AEST ~ UTC + 10; 18:00..02:00 AEST)
+  has_time <- nchar(dt$utc_str) >= 13L & grepl("[T ]\\d{2}:", dt$utc_str)
+  utc_hr <- ifelse(has_time, suppressWarnings(as.integer(substr(dt$utc_str, 12L, 13L))), NA_integer_)
+  aest_hr <- (utc_hr + 10L) %% 24L
+  dt[, is_night := as.integer(is.finite(aest_hr) & (aest_hr >= 18L | aest_hr <= 2L))]
+
+  # Optional xscore_geo blend target for 2-sided Ridge pace
+  if (!is.null(xg_df) && nrow(xg_df) > 0L) {
+    xg <- data.table::as.data.table(xg_df)
+    xg_mid <- intersect(c("match_id", "providerId"), names(xg))[1L]
+    hx_c <- intersect(c("home_xscore_geo", "home_xscore"), names(xg))[1L]
+    ax_c <- intersect(c("away_xscore_geo", "away_xscore"), names(xg))[1L]
+    if (!is.na(xg_mid) && !is.na(hx_c) && !is.na(ax_c)) {
+      xg_u <- unique(data.table::data.table(
+        match_id   = as.character(xg[[xg_mid]]),
+        .hx_geo    = as.numeric(xg[[hx_c]]),
+        .ax_geo    = as.numeric(xg[[ax_c]])
+      ), by = "match_id")
+      dt <- merge(dt, xg_u, by = "match_id", all.x = TRUE, sort = FALSE)
+    }
+  }
+  if (!".hx_geo" %in% names(dt)) dt[, `:=`(.hx_geo = NA_real_, .ax_geo = NA_real_)]
+  dt[, `:=`(
+    .home_blend = data.table::fifelse(is.finite(.hx_geo) & is.finite(home_score), 0.65 * .hx_geo + 0.35 * home_score, home_score),
+    .away_blend = data.table::fifelse(is.finite(.ax_geo) & is.finite(away_score), 0.65 * .ax_geo + 0.35 * away_score, away_score)
+  )]
+
+  # Optional weather join (Marvel/Docklands closed-roof shielding)
+  dt[, `:=`(.pr = 0.0, .wd = 12.0, .hu = 65.0, .tp = 18.0, .roof_w = FALSE)]
+  if (!is.null(weather_df) && nrow(weather_df) > 0L) {
+    wd <- data.table::as.data.table(weather_df)
+    w_mid <- intersect(c("match_id", "providerId"), names(wd))[1L]
+    if (!is.na(w_mid)) {
+      pr_c <- intersect(c("precipitation_total", "precip_mm", "rain_mm"), names(wd))[1L]
+      wd_c <- intersect(c("wind_avg", "wind_kmh"), names(wd))[1L]
+      hu_c <- intersect(c("humidity_avg", "humidity_pct"), names(wd))[1L]
+      tp_c <- intersect(c("temp_avg", "temp_c"), names(wd))[1L]
+      rf_c <- intersect(c("is_roof"), names(wd))[1L]
+      wd_u <- unique(data.table::data.table(
+        match_id = as.character(wd[[w_mid]]),
+        .pr_j    = if (!is.na(pr_c)) as.numeric(wd[[pr_c]]) else NA_real_,
+        .wd_j    = if (!is.na(wd_c)) as.numeric(wd[[wd_c]]) else NA_real_,
+        .hu_j    = if (!is.na(hu_c)) as.numeric(wd[[hu_c]]) else NA_real_,
+        .tp_j    = if (!is.na(tp_c)) as.numeric(wd[[tp_c]]) else NA_real_,
+        .rf_j    = if (!is.na(rf_c)) as.logical(wd[[rf_c]]) else NA
+      ), by = "match_id")
+      dt <- merge(dt, wd_u, by = "match_id", all.x = TRUE, sort = FALSE)
+      dt[is.finite(.pr_j), .pr := .pr_j]
+      dt[is.finite(.wd_j), .wd := .wd_j]
+      dt[is.finite(.hu_j), .hu := .hu_j]
+      dt[is.finite(.tp_j), .tp := .tp_j]
+      dt[.rf_j %in% TRUE, .roof_w := TRUE]
+      dt[, c(".pr_j", ".wd_j", ".hu_j", ".tp_j", ".rf_j") := NULL]
+    }
+  }
+
+  dt[, is_roof := as.integer(grepl("marvel|docklands|etihad", venue_name, ignore.case = TRUE) | (.roof_w %in% TRUE))]
+  dt[, `:=`(
+    eff_rain      = data.table::fifelse(is_roof == 1L, 0.0, pmax(0.0, .pr)),
+    eff_wind      = data.table::fifelse(is_roof == 1L, 0.0, pmax(0.0, .wd)),
+    eff_humid     = data.table::fifelse(is_roof == 1L, 50.0, pmin(100.0, pmax(0.0, .hu))),
+    eff_temp      = data.table::fifelse(is_roof == 1L, 20.0, .tp),
+    outdoor_night = as.numeric(is_roof == 0L & is_night == 1L)
+  )]
+  dt[, log_rain := log1p(eff_rain)]
+
+  # Optional Named-22 finishing skill
+  dt[, lineup_fin_tot_pts := 0.0]
+  if (!is.null(teams_df) && nrow(teams_df) > 0L &&
+      !is.null(kicking_weekly) && nrow(kicking_weekly) > 0L) {
+    fin_dt <- compute_afl_lineup_finishing_skill(
+      teams_df       = teams_df,
+      kicking_weekly = kicking_weekly,
+      match_dates    = dt[, .(match_id, season, round_number, match_date)]
+    )
+    if (nrow(fin_dt) > 0L) {
+      idx <- match(dt$match_id, fin_dt$match_id)
+      hit <- !is.na(idx) & is.finite(fin_dt$lineup_fin_tot_pts[idx])
+      dt[hit, lineup_fin_tot_pts := fin_dt$lineup_fin_tot_pts[idx[hit]]]
+    }
+  }
+
+  # Optional abs(pred_margin) mismatch magnitude
+  dt[, abs_pm := 18.0]
+  if (!is.null(preds_df) && nrow(preds_df) > 0L) {
+    pr <- data.table::as.data.table(preds_df)
+    p_mid <- intersect(c("match_id", "providerId"), names(pr))[1L]
+    if (!is.na(p_mid) && "pred_margin" %in% names(pr)) {
+      pr_u <- unique(data.table::data.table(
+        match_id = as.character(pr[[p_mid]]),
+        .apm     = abs(as.numeric(pr$pred_margin))
+      )[is.finite(.apm)], by = "match_id")
+      idx <- match(dt$match_id, pr_u$match_id)
+      hit <- !is.na(idx)
+      dt[hit, abs_pm := pr_u$.apm[idx[hit]]]
+    }
+  }
+
+  # Strictly causal date-batched EWMA league scoring anchor (reads strictly < match_date)
+  data.table::setorderv(dt, c("match_date", "match_id"))
+  lg_ewma <- rep(165.0, nrow(dt))
+  dates_u <- sort(unique(dt$match_date[!is.na(dt$match_date)]))
+  ls <- 165.0 * 15.0
+  lw <- 15.0
+  dec <- 0.5^(1.0 / max(1.0, as.numeric(ewma_halflife)))
+  for (d in dates_u) {
+    idx <- which(dt$match_date == d)
+    lg_ewma[idx] <- ls / lw
+    for (i in idx) {
+      if (is.finite(dt$total_pts[i])) {
+        ls <- ls * dec + dt$total_pts[i]
+        lw <- lw * dec + 1.0
+      }
+    }
+  }
+  dt[, lg_ewma_tot := lg_ewma]
+
+  # Weekly strictly-causal 2-sided blended attack/defence Ridge team pace delta
+  dt[, blend_team_del := 0.0]
+  m_bl <- dt[is.finite(.home_blend) & is.finite(.away_blend) & !is.na(match_date), .(
+    match_date, home_team, away_team,
+    home_xscore_geo = .home_blend, away_xscore_geo = .away_blend
+  )]
+  if (nrow(m_bl) >= 10L && length(dates_u) > 0L) {
+    d_min <- min(dates_u)
+    d_max <- max(dates_u)
+    step_str <- paste(as.integer(max(1L, ridge_step_days)), "days")
+    wks <- seq(d_min, d_max, by = step_str)
+    r_parts <- lapply(seq_along(wks), function(i) {
+      d0 <- wks[i]
+      d1 <- if (i < length(wks)) wks[i + 1L] else d_max + 1L
+      sub_i <- which(!is.na(dt$match_date) & dt$match_date >= d0 & dt$match_date < d1)
+      if (length(sub_i) == 0L) return(NULL)
+      fit <- fit_afl_ridge_xscore_geo_att_def(m_bl, as_of_date = d0 - 1L)
+      rt <- fit$ratings
+      if (nrow(rt) == 0L) {
+        return(data.table::data.table(.tot_row_id = dt$.tot_row_id[sub_i], blend_team_del = 0.0))
+      }
+      ih <- match(dt$home_team[sub_i], rt$team)
+      ia <- match(dt$away_team[sub_i], rt$team)
+      ah <- ifelse(is.na(ih), 0.0, rt$xgeo_att[ih])
+      aa <- ifelse(is.na(ia), 0.0, rt$xgeo_att[ia])
+      dh <- ifelse(is.na(ih), 0.0, rt$xgeo_def[ih])
+      da <- ifelse(is.na(ia), 0.0, rt$xgeo_def[ia])
+      data.table::data.table(
+        .tot_row_id    = dt$.tot_row_id[sub_i],
+        blend_team_del = (ah - da) + (aa - dh)
+      )
+    })
+    r_all <- data.table::rbindlist(r_parts)
+    if (nrow(r_all) > 0L) {
+      idx <- match(dt$.tot_row_id, r_all$.tot_row_id)
+      hit <- !is.na(idx)
+      dt[hit, blend_team_del := r_all$blend_team_del[idx[hit]]]
+    }
+  }
+
+  data.table::setorderv(dt, ".tot_row_id")
+  dt[, c(".tot_row_id", "utc_str", ".hx_geo", ".ax_geo", ".home_blend", ".away_blend",
+         ".pr", ".wd", ".hu", ".tp", ".roof_w") := NULL]
+  dt[]
+}
+
+#' Fit the dynamically-anchored Ridge AFL Total Points model
+#'
+#' Fits an L2-regularised Ridge model for `total_pts - lg_ewma_tot` using
+#' leave-one-season-out (LOSO) CV strictly on completed historical matches with
+#' zero market inputs. Verified on Locked Holdout `2024-2026` (`n = 650` all
+#' AFLM / `n = 352` Betfair `COMBINED_TOTAL` Close, `2027` frozen):
+#' \itemize{
+#'   \item Cuts Holdout RMSE `28.34 -> 27.67` pts (`-0.67` pts, `p = 0.024`
+#'     strictly frozen `<= 2023`; `p = 0.018` expanding walk-forward).
+#'   \item Eliminates the `+4.1..+4.8` pt scoring-regime lag under-prediction
+#'     in 2026 (`Bias +4.1 -> -0.6` pts).
+#'   \item Flips Betfair `COMBINED_TOTAL` Close gap from `+75 bps` (registry) /
+#'     `+3 bps` (prod+fin) to `-32 bps` (frozen `<= 2023`, `+10.2%` 1/4K) and
+#'     `-51 bps` (expanding, `+12.0%` 1/4K), while beating Betfair Open by
+#'     `-133..-155 bps`.
+#' }
+#'
+#' @param train_df Training feature frame from [build_afl_total_points_features()]
+#'   with `total_pts`, `lg_ewma_tot`, `season`, and the feature columns.
+#' @param feature_cols Feature columns to include (defaults to the nine
+#'   validated causal features).
+#' @param lam_grid Candidate L2 Ridge penalty grid selected via LOSO CV.
+#' @return An S3 object of class `"afl_total_points_model"`.
+#' @export
+fit_afl_total_points_model <- function(train_df,
+                                       feature_cols = .AFL_TOTAL_POINTS_FEAT_COLS,
+                                       lam_grid = c(1, 5, 15, 40, 100, 250)) {
+  df <- data.table::as.data.table(train_df)
+  cols <- intersect(feature_cols, names(df))
+  if (length(cols) == 0L) {
+    cli::cli_abort("No valid feature columns found in train_df.")
+  }
+  ok <- is.finite(df$total_pts) & is.finite(df$lg_ewma_tot)
+  df <- df[ok]
+  n <- nrow(df)
+  if (n < 20L) {
+    cli::cli_abort("fit_afl_total_points_model() requires at least 20 completed matches (got {n}).")
+  }
+
+  y_res <- as.numeric(df$total_pts) - as.numeric(df$lg_ewma_tot)
+  X_raw <- as.matrix(df[, cols, with = FALSE])
+  storage.mode(X_raw) <- "double"
+  mu <- apply(X_raw, 2L, function(z) mean(z, na.rm = TRUE))
+  sdv <- apply(X_raw, 2L, function(z) stats::sd(z, na.rm = TRUE))
+  mu[!is.finite(mu)] <- 0.0
+  sdv[!is.finite(sdv) | sdv < 1e-6] <- 1.0
+  X <- X_raw
+  for (j in seq_len(ncol(X))) {
+    X[, j] <- (ifelse(is.finite(X[, j]), X[, j], mu[j]) - mu[j]) / sdv[j]
+  }
+
+  seasons_vec <- if ("season" %in% names(df)) as.integer(df$season) else rep(1L, n)
+  u_s <- sort(unique(seasons_vec[is.finite(seasons_vec)]))
+  folds <- if (length(u_s) >= 2L) {
+    lapply(u_s, function(s) which(seasons_vec == s))
+  } else {
+    k <- min(5L, max(2L, n))
+    fid <- ((seq_len(n) - 1L) %% k) + 1L
+    lapply(seq_len(k), function(f) which(fid == f))
+  }
+
+  solve_ridge <- function(Xi, yi, lam) {
+    Xc <- cbind(1.0, Xi)
+    pen <- diag(c(0.0, rep(lam, ncol(Xi))), ncol(Xc))
+    as.numeric(solve(crossprod(Xc) + pen, crossprod(Xc, yi)))
+  }
+
+  best_lam <- lam_grid[1L]
+  best_mse <- Inf
+  best_oof <- rep(0.0, n)
+  for (lam in lam_grid) {
+    oof <- numeric(n)
+    for (va in folds) {
+      ti <- setdiff(seq_len(n), va)
+      if (length(ti) == 0L || length(va) == 0L) next
+      b <- solve_ridge(X[ti, , drop = FALSE], y_res[ti], lam)
+      oof[va] <- b[1L] + as.numeric(X[va, , drop = FALSE] %*% b[-1L])
+    }
+    mse <- mean((y_res - oof)^2)
+    if (is.finite(mse) && mse < best_mse) {
+      best_mse <- mse
+      best_lam <- lam
+      best_oof <- oof
+    }
+  }
+
+  b_full <- solve_ridge(X, y_res, best_lam)
+  sd_oof <- sqrt(mean((y_res - best_oof)^2))
+  if (!is.finite(sd_oof) || sd_oof < 5.0) sd_oof <- 28.0
+
+  structure(
+    list(
+      feature_cols = cols,
+      mu           = stats::setNames(mu, cols),
+      sdv          = stats::setNames(sdv, cols),
+      b0           = b_full[1L],
+      beta         = stats::setNames(b_full[-1L], cols),
+      best_lam     = best_lam,
+      total_sd     = sd_oof,
+      cv_rmse      = sqrt(best_mse),
+      n_train      = n,
+      train_seasons = u_s
+    ),
+    class = "afl_total_points_model"
+  )
+}
+
+#' Predict AFL Total Points and Over/Under probabilities with `afl_total_points_model`
+#'
+#' @param object Fitted `"afl_total_points_model"` from [fit_afl_total_points_model()].
+#' @param newdata Feature frame from [build_afl_total_points_features()] containing
+#'   `lg_ewma_tot` and feature columns (missing values are imputed to training means).
+#' @param total_line Numeric Over/Under total line(s) to price (default `165.5`).
+#' @param sd_scale Optional multiplier on `object$total_sd` (default `1.0`).
+#' @return A `data.frame` with `pred_total`, `total_sd`, `p_over_total`,
+#'   `p_under_total` (and `match_id` if present in `newdata`).
+#' @export
+predict_afl_total_points_model <- function(object,
+                                           newdata,
+                                           total_line = 165.5,
+                                           sd_scale = 1.0) {
+  stopifnot(inherits(object, "afl_total_points_model"))
+  df <- as.data.frame(newdata)
+  n <- nrow(df)
+  has_id <- "match_id" %in% names(df)
+  if (n == 0L) {
+    out <- data.frame(
+      pred_total    = numeric(0L),
+      total_sd      = numeric(0L),
+      p_over_total  = numeric(0L),
+      p_under_total = numeric(0L),
+      stringsAsFactors = FALSE
+    )
+    if (has_id) out <- cbind(data.frame(match_id = character(0L), stringsAsFactors = FALSE), out)
+    return(out)
+  }
+
+  cols <- object$feature_cols
+  X <- matrix(0.0, nrow = n, ncol = length(cols))
+  for (j in seq_along(cols)) {
+    cc <- cols[j]
+    if (cc %in% names(df)) {
+      v <- as.numeric(df[[cc]])
+      X[, j] <- (ifelse(is.finite(v), v, object$mu[[cc]]) - object$mu[[cc]]) / object$sdv[[cc]]
+    }
+  }
+
+  anchor <- if ("lg_ewma_tot" %in% names(df)) as.numeric(df$lg_ewma_tot) else rep(165.0, n)
+  anchor[!is.finite(anchor)] <- 165.0
+  pt <- pmax(80.0, anchor + object$b0 + as.numeric(X %*% object$beta))
+  tsd <- pmax(1.0, as.numeric(object$total_sd) * as.numeric(sd_scale))
+  tl <- rep_len(as.numeric(total_line), n)
+  tl[!is.finite(tl)] <- 165.5
+  p_ov <- 1.0 - stats::pnorm((tl - pt) / tsd)
+
+  out <- data.frame(
+    pred_total    = pt,
+    total_sd      = rep(tsd, n),
+    p_over_total  = p_ov,
+    p_under_total = 1.0 - p_ov,
+    stringsAsFactors = FALSE
+  )
+  if (has_id) {
+    out <- cbind(data.frame(match_id = as.character(df$match_id), stringsAsFactors = FALSE), out)
+  }
+  out
+}

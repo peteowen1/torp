@@ -13,6 +13,7 @@ fit_afl_huber_ortho_head(
   slope_grid = seq(0.6, 2.4, by = 0.2),
   scale_grid = c(0.95, 1, 1.05, 1.1),
   late_rounds = 17:24,
+  h3_shrink_only = TRUE,
   verbose = FALSE
 )
 }
@@ -38,6 +39,11 @@ margin head (default \code{6.0}).}
 
 \item{late_rounds}{Integer range of late regular-season rounds where H3
 shrinkage applies (default \code{17:24}).}
+
+\item{h3_shrink_only}{If \code{TRUE} (default), constrains the H3 late-season
+logit slope \code{beta_h3["late_lgt"] <= 0.0} during CV and final fitting so the
+late-season layer can only shrink (never stretch) heavy-favorite logits in
+\code{R17-R24} when training seasons are small.}
 
 \item{verbose}{If \code{TRUE}, emit CV diagnostics via \code{cli::cli_inform()}.}
 }

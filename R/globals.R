@@ -649,3 +649,12 @@ utils::globalVariables(c(
   "home_lineup_fin_rate", "away_lineup_fin_rate",
   "home_lineup_xgeo_vol", "away_lineup_xgeo_vol"
 ))
+
+# Dynamically-anchored AFL Total Points model (R/match_derivatives_lateouts.R)
+utils::globalVariables(c(
+  ".tot_row_id", "utc_str", "is_night", ".hx_geo", ".ax_geo",
+  ".home_blend", ".away_blend", ".pr", ".wd", ".hu", ".tp", ".roof_w",
+  ".pr_j", ".wd_j", ".hu_j", ".tp_j", ".rf_j", "eff_rain", "eff_humid",
+  "log_rain", "outdoor_night", "lineup_fin_tot_pts", "abs_pm", ".apm",
+  "lg_ewma_tot", "blend_team_del", "total_pts"
+))

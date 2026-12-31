@@ -206,6 +206,66 @@ test_that("H3 late-season layer is active strictly on R17-R24 and inactive other
   expect_false(isTRUE(all.equal(pr$pred_win[1], pr$pred_win[3])))
 })
 
+test_that("fit_afl_huber_ortho_head h3_shrink_only prevents late-season logit stretching", {
+  df <- .make_synthetic_ortho_df(n_per_season = 100L, seasons = 2022:2024, seed = 99L)
+  # Make late-round base predictions deliberately underconfident so unconstrained H3 wants beta_h3[1] > 0
+  late_mask <- df$round_num >= 17L & df$round_num <= 24L
+  df$pred_win[late_mask] <- stats::plogis(stats::qlogis(df$pred_win[late_mask]) * 0.45)
+
+  fit_shr <- fit_afl_huber_ortho_head(df, h3_shrink_only = TRUE)
+  fit_unc <- fit_afl_huber_ortho_head(df, h3_shrink_only = FALSE)
+  expect_lte(fit_shr$beta_h3[["late_lgt"]], 0.0)
+  expect_gt(fit_unc$beta_h3[["late_lgt"]], 0.0)
+})
+
+test_that("build_afl_huber_ortho_features prefers xscore_geo_diff and excludes EMERG rows", {
+  dates <- as.Date("2025-03-15") + (0:4) * 7L
+  m_rows <- list()
+  idx <- 0L
+  pairs <- rbind(c("Carlton", "Collingwood"), c("Melbourne", "St Kilda"), c("Carlton", "Melbourne"))
+  for (w in 1:5) {
+    for (k in 1:3) {
+      idx <- idx + 1L
+      m_rows[[idx]] <- data.frame(
+        match_id       = sprintf("MG_%02d", idx),
+        utc_start_time = paste0(format(dates[w], "%Y-%m-%d"), "T09:00:00.000+0000"),
+        home_team_name = pairs[k, 1],
+        away_team_name = pairs[k, 2],
+        home_score     = 90 + (idx %% 3) * 10,
+        away_score     = 80 + ((idx + 1) %% 3) * 5,
+        stringsAsFactors = FALSE
+      )
+    }
+  }
+  results_df <- do.call(rbind, m_rows)
+  xg_both <- data.frame(
+    match_id        = results_df$match_id,
+    xscore_diff     = rep(0.0, nrow(results_df)),
+    xscore_geo_diff = (results_df$home_score - results_df$away_score) + 15.0,
+    stringsAsFactors = FALSE
+  )
+  xg_geo_only <- data.frame(
+    match_id    = results_df$match_id,
+    xscore_diff = xg_both$xscore_geo_diff,
+    stringsAsFactors = FALSE
+  )
+  preds_df <- data.frame(
+    match_id       = results_df$match_id,
+    season         = 2025L,
+    round          = rep(1:5, each = 3L),
+    home_team      = torp_replace_teams(results_df$home_team_name),
+    away_team      = torp_replace_teams(results_df$away_team_name),
+    utc_start_time = results_df$utc_start_time,
+    epr_diff       = 0, psr_diff = 0, pred_margin = 5, pred_win = 0.55,
+    margin         = results_df$home_score - results_df$away_score,
+    stringsAsFactors = FALSE
+  )
+  f_both <- build_afl_huber_ortho_features(preds_df, results_df, xg_df = xg_both)
+  f_geo  <- build_afl_huber_ortho_features(preds_df, results_df, xg_df = xg_geo_only)
+  expect_equal(f_both$ridge_margin, f_geo$ridge_margin, tolerance = 1e-12)
+  expect_equal(f_both$conv_luck_diff, f_geo$conv_luck_diff, tolerance = 1e-12)
+})
+
 test_that("Pseudo-Huber L2 loss resists junk-time blowout outliers compared to OLS Ridge", {
   set.seed(77)
   n <- 150L

@@ -99,3 +99,85 @@ test_that("predict_afl_total_points full roof-shielded weather responds to humid
   expect_gt(res$pred_total[3], res$pred_total[2] + 20.0)
   expect_equal(res$p_over_total + res$p_under_total, c(1, 1, 1), tolerance = 1e-12)
 })
+
+test_that("dynamically-anchored AFL Total Points model is causal, roof-shielded, and regime-adaptive", {
+  set.seed(20261231L)
+  n_per_sea <- 45L
+  seasons <- c(2022L, 2023L, 2024L)
+  n <- n_per_sea * length(seasons)
+  sea <- rep(seasons, each = n_per_sea)
+  dates <- as.Date(paste0(sea, "-03-15")) + rep(seq_len(n_per_sea) * 3L, length(seasons))
+  teams <- c("Carlton Blues", "Collingwood Magpies", "Geelong Cats", "Sydney Swans", "Brisbane Lions", "Hawthorn Hawks")
+  ht <- rep(teams, length.out = n)
+  at <- rep(teams[c(2, 3, 4, 5, 6, 1)], length.out = n)
+  venues <- rep(c("MCG", "Marvel Stadium", "Adelaide Oval"), length.out = n)
+  rain <- ifelse(seq_len(n) %% 5L == 0L, 6.0, 0.0)
+  wind <- ifelse(seq_len(n) %% 3L == 0L, 24.0, 10.0)
+  is_rf <- venues == "Marvel Stadium"
+
+  # Inject a +15 pt scoring regime shift in 2024 and realistic rain/wind suppression
+  era_mean <- ifelse(sea == 2024L, 180.0, 165.0)
+  eff_r <- ifelse(is_rf, 0.0, rain)
+  eff_w <- ifelse(is_rf, 0.0, wind)
+  tot <- era_mean - 8.0 * log1p(eff_r) - 0.5 * eff_w + stats::rnorm(n, 0, 18)
+  hs <- round(tot / 2 + 4)
+  as_ <- round(tot / 2 - 4)
+
+  matches_df <- data.frame(
+    match_id       = sprintf("TM_%03d", seq_len(n)),
+    season         = sea,
+    round_number   = rep(seq_len(n_per_sea), length(seasons)),
+    utc_start_time = paste0(format(dates, "%Y-%m-%d"), "T09:30:00.000+0000"),
+    home_team_name = ht,
+    away_team_name = at,
+    venue_name     = venues,
+    home_score     = hs,
+    away_score     = as_,
+    stringsAsFactors = FALSE
+  )
+  weather_df <- data.frame(
+    match_id            = matches_df$match_id,
+    precipitation_total = rain,
+    wind_avg            = wind,
+    humidity_avg        = rep(70.0, n),
+    temp_avg            = rep(18.0, n),
+    is_roof             = is_rf,
+    stringsAsFactors    = FALSE
+  )
+
+  f1 <- build_afl_total_points_features(matches_df, weather_df = weather_df, ewma_halflife = 30.0)
+  expect_equal(nrow(f1), n)
+  expect_identical(f1$match_id, matches_df$match_id)
+
+  # Roof shielding: Marvel rows have 0 eff_rain & 0 eff_wind even when outdoor storm=6mm/24kmh
+  expect_true(all(f1[is_roof == 1L]$eff_rain == 0.0))
+  expect_true(all(f1[is_roof == 1L]$eff_wind == 0.0))
+
+  # Causality: mutating 2024 scores MUST NOT alter 2022-2023 features
+  m_mut <- matches_df
+  m_mut$home_score[sea == 2024L] <- 180
+  f2 <- build_afl_total_points_features(m_mut, weather_df = weather_df, ewma_halflife = 30.0)
+  i_early <- which(sea <= 2023L)
+  expect_equal(f2$lg_ewma_tot[i_early], f1$lg_ewma_tot[i_early], tolerance = 1e-12)
+  expect_equal(f2$blend_team_del[i_early], f1$blend_team_del[i_early], tolerance = 1e-12)
+
+  # Fit strictly on 2022-2023, predict on 2024 (regime shift adapts via lg_ewma_tot!)
+  mod <- fit_afl_total_points_model(f1[season <= 2023L])
+  expect_s3_class(mod, "afl_total_points_model")
+  expect_lt(mod$beta[["log_rain"]], 0.0)
+  expect_lt(mod$beta[["eff_wind"]], 0.0)
+
+  pr <- predict_afl_total_points_model(mod, f1[season == 2024L], total_line = 175.5)
+  expect_equal(nrow(pr), n_per_sea)
+  expect_true(all(is.finite(pr$pred_total)))
+  expect_equal(pr$p_over_total + pr$p_under_total, rep(1.0, n_per_sea), tolerance = 1e-12)
+  # Regime adaptation: lg_ewma_tot and predicted totals track the +15pt 2024 shift vs 2023
+  pr23 <- predict_afl_total_points_model(mod, f1[season == 2023L], total_line = 165.5)
+  expect_gt(mean(f1[season == 2024L]$lg_ewma_tot[31:45]), mean(f1[season == 2024L]$lg_ewma_tot[1:5]) + 3.0)
+  expect_gt(mean(pr$pred_total[31:45]), mean(pr23$pred_total) + 4.0)
+
+  # 0-row newdata edge case
+  pr0 <- predict_afl_total_points_model(mod, f1[0, ])
+  expect_equal(nrow(pr0), 0L)
+  expect_true(all(c("match_id", "pred_total", "total_sd", "p_over_total", "p_under_total") %in% names(pr0)))
+})
