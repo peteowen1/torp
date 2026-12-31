@@ -114,6 +114,10 @@ if (REFRESH_UPSTREAM) {
   tictoc::tic("stage_1_upstream")
 
   for (s in seasons) {
+    if (s > get_afl_season()) {
+      cli::cli_alert_info("Skipping Stage 1 for future preseason year {s} (no played matches yet)")
+      next
+    }
     tryCatch({
       cli::cli_progress_step("Refreshing player_stats and teams for {s}")
       update_player_stats(s)
@@ -151,6 +155,10 @@ if (REBUILD_PLAYER_GAME) {
   # The batched download is the only thing given up, and it is the cheap half of
   # this stage; peak memory is the half that decides whether the run finishes.
   for (s in seasons) {
+    if (s > get_afl_season()) {
+      cli::cli_alert_info("Skipping Stage 2 for future preseason year {s} (no played matches yet)")
+      next
+    }
     tryCatch({
       cli::cli_progress_step("Building player game data for {s}")
 
@@ -316,7 +324,7 @@ if (is.null(shared_stat_ratings) || nrow(shared_stat_ratings) == 0) {
     }
   }
 }
-shared_fixtures <- load_fixtures(TRUE)
+shared_fixtures <- load_fixtures(unique(c(get_afl_season(TRUE), as.integer(seasons))))
 
 # Stage 3's per-season builder now lives in the package as
 # torp:::.build_epr_season() so it can be called WITHOUT publishing --
@@ -330,9 +338,12 @@ empty_seasons <- character()
 
 for (s in seasons) {
   tryCatch({
-    start_round <- get_start_round(s)
+    s_fix_rounds <- shared_fixtures$round_number[shared_fixtures$season == s]
+    start_round <- if (length(s_fix_rounds) > 0) min(s_fix_rounds, na.rm = TRUE) else get_start_round(s)
     max_round <- if (s == get_afl_season()) {
       get_afl_week(type = "next")
+    } else if (s > get_afl_season()) {
+      start_round
     } else {
       28
     }
@@ -682,8 +693,9 @@ tictoc::tic("stage_5_derived_ratings")
 # leave an all-seasons player_stats behind that this reused; it now loads one
 # season at a time (see its comment), so the exists() check is a no-op today and
 # kept only so a caller who does define all_pstats is not overridden.
+played_stage5 <- intersect(seasons, unique(all_pgd$season))
 if (!exists("all_pstats")) {
-  all_pstats <- load_player_stats(seasons)
+  all_pstats <- if (length(played_stage5) > 0) load_player_stats(played_stage5) else data.frame()
 }
 
 stage5_failed_seasons <- character()
