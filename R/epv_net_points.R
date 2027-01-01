@@ -654,6 +654,24 @@
   # one: the rows this needs are precisely the ones `in_pbp == TRUE` drops.
   errs <- if (is.null(chains)) NULL else .np_error_actor(seq)
   res <- if (is.null(chains)) NULL else .np_resolution(seq)
+  # Smooth 50m-penalty march probability on the full PBP sequence before any
+  # filtering: score_50m_penalty_prob() scores the disposal row completing the
+  # march, while the EPV jump from marching 50m sits on the immediately
+  # preceding set-piece row. Shift back by 1 row within match_id.
+  p50 <- score_50m_penalty_prob(d0)
+  if (any(p50 > 0)) {
+    m50 <- data.table::data.table(
+      match_id = as.character(d0$match_id),
+      display_order = d0$display_order,
+      .p50 = p50
+    )
+    data.table::setorder(m50, match_id, display_order)
+    m50[, p_50m_march := data.table::shift(.p50, -1L, fill = 0), by = match_id]
+    d[m50, on = .(match_id, display_order), p_50m_march := i.p_50m_march]
+    d[is.na(p_50m_march), p_50m_march := 0]
+  } else {
+    d[, p_50m_march := 0]
+  }
   # The last row of each quarter, taken on the FULL frame: delta_epv is built
   # within (match, period), so that row's delta is the whole state evaporating
   # at the siren (NP_SIREN_TO_POOL). Flagged here so .np_credit_terms() can
@@ -808,9 +826,10 @@
       "Error actors: {format(n_err, big.mark = ',')} act{?s} are followed by a chains-only error naming a teammate ({format(n_tov, big.mark = ',')} of them lose the ball, so the actor is currently blamed for it)")
   }
   if (!"reprice_hm" %in% names(d)) d[, reprice_hm := 0]
+  if (!"p_50m_march" %in% names(d)) d[, p_50m_march := 0]
   out <- d[, .(match_id, display_order, description, team, home_away, player_id,
-               hm, is_stoppage, reprice_hm, next_team, next_player, next_desc,
-               resolve_desc, resolve_team, resolve_player, resolve_lag,
+               hm, is_stoppage, reprice_hm, p_50m_march, next_team, next_player,
+               next_desc, resolve_desc, resolve_team, resolve_player, resolve_lag,
                err_pid, err_desc, period, last_in_period)]
   # Every named actor in the sequence, including chains-only ones (a spoiler
   # who never touched the ball in PBP), so a contest winner always has a roster
@@ -1137,6 +1156,8 @@
 #' @param beta Disposer's share of a lost surprise (difficulty).
 #' @param omega Offence team-pool share (difficulty).
 #' @param terms Output of `.np_difficulty_terms()`, or `NULL` under flat.
+#' @param pen50_attack_pool Logical; when `TRUE`, route `p_50m_march * own_hm`
+#'   on set-piece 50m-march rows out of `own_hm` into `team_hm` (`attack_pool`).
 #' @return `led` with `kind`, `row_role` (`"decision"` on a kick or handball,
 #'   `"reception"` on everything else, stoppages included), `scored`,
 #'   `contested` and the six parts `own_hm`,
@@ -1146,12 +1167,16 @@
 #'   `NP_CONTEST_WINNER_SHARE`).
 #' @keywords internal
 .np_credit_terms <- function(led, credit, alpha, phi, beta = 0, omega = 0,
-                             terms = NULL) {
+                             terms = NULL,
+                             pen50_attack_pool = NP_50M_ATTACK_POOL) {
   for (nm in c("alpha", "phi", "beta", "omega")) {
     v <- get(nm)
     if (!is.numeric(v) || length(v) != 1 || is.na(v) || v < 0 || v > 1) {
       cli::cli_abort("{.arg {nm}} must be one number between 0 and 1 inclusive, not {.val {v}}.")
     }
+  }
+  if (!is.logical(pen50_attack_pool) || length(pen50_attack_pool) != 1L || is.na(pen50_attack_pool)) {
+    cli::cli_abort("{.arg pen50_attack_pool} must be TRUE or FALSE.")
   }
   l <- data.table::copy(led)
   if (!"is_stoppage" %in% names(l)) l[, is_stoppage := FALSE]
@@ -1372,6 +1397,23 @@
       }
     }
     l[, c("dec", "sur", "sgn", "csur", "gsur") := NULL]
+  }
+
+  # 50m-penalty march routing (NP_50M_ATTACK_POOL): the EPV jump from marching
+  # 50m forward sits on the preceding set-piece row (kind == "act"). Route
+  # p_50m_march of own_hm out of the marker/free-winner's individual credit
+  # into the attacking team's pool (`team_hm`). Exact row conservation holds
+  # identically because own_hm + team_hm is unchanged.
+  if (!"p_50m_march" %in% names(l)) l[, p_50m_march := 0]
+  if (isTRUE(pen50_attack_pool)) {
+    m50 <- l$kind == "act" & is.finite(l$p_50m_march) & l$p_50m_march > 0 & l$own_hm != 0
+    if (any(m50)) {
+      moved_50 <- sum(abs(l$own_hm[m50] * l$p_50m_march[m50]))
+      l[m50, `:=`(team_hm = team_hm + own_hm * p_50m_march,
+                  own_hm  = own_hm * (1 - p_50m_march))]
+      cli::cli_alert_info(
+        "50m-march pool: {format(sum(m50), big.mark = ',')} set-piece row{?s} (sum p_50m = {round(sum(l$p_50m_march[m50]), 1)}) route {round(moved_50, 1)} points gross into attack_pool (NP_50M_ATTACK_POOL)")
+    }
   }
 
   # The siren (NP_SIREN_TO_POOL): a quarter's last act evaporates the whole
@@ -2006,6 +2048,9 @@
 #' @param return_fit Attach what this call priced on -- the stoppage baseline,
 #'   the difficulty and contest models and the field half-length -- as
 #'   attribute `np_fit`, so a season run can save it for the live path.
+#' @param pen50_attack_pool Logical; when `TRUE` (default `NP_50M_ATTACK_POOL`),
+#'   route `p_50m_march * own_hm` on set-piece 50m-penalty march rows out of the
+#'   marker's individual `np_direct` into the attacking team pool (`np_team`).
 #' @param difficulty_half Field half-length to price disposals and contests on.
 #'   `NULL` estimates it from `chains`. See `.np_difficulty_terms()`.
 #' @param return_payments Attach the per-act payment table as attribute
@@ -2111,7 +2156,8 @@ build_net_points <- function(pbp_data = NULL,
                              stoppage_loser_share = NP_STOPPAGE_LOSER_SHARE,
                              difficulty_models = NULL,
                              difficulty_half = NULL,
-                             return_fit = FALSE) {
+                             return_fit = FALSE,
+                             pen50_attack_pool = NP_50M_ATTACK_POOL) {
   stoppages <- match.arg(stoppages)
   spread <- match.arg(spread)
   level <- match.arg(level)
@@ -2230,7 +2276,8 @@ build_net_points <- function(pbp_data = NULL,
     }
   }
   l <- .np_credit_terms(led, credit, receiver_share, defensive_share,
-                        blame_share, offence_pool_share, terms)
+                        blame_share, offence_pool_share, terms,
+                        pen50_attack_pool = pen50_attack_pool)
   pairs <- NULL
   if (identical(spread, "context")) {
     if (!is.null(contest_pairs)) {
@@ -2507,7 +2554,8 @@ build_net_points <- function(pbp_data = NULL,
                            blame_share = blame_share,
                            offence_pool_share = offence_pool_share,
                            leak_safe = leak_safe, stoppages = stoppages,
-                           stoppage_loser_share = stoppage_loser_share))
+                           stoppage_loser_share = stoppage_loser_share,
+                           pen50_attack_pool = isTRUE(pen50_attack_pool)))
   if (isTRUE(return_fit)) {
     tm <- attr(terms, "np_models")
     data.table::setattr(out, "np_fit",
@@ -2775,7 +2823,12 @@ np_difficulty_terms_for_season <- function(season, pbp_data = NULL, chains = NUL
 #' @keywords internal
 .np_team_margin <- function(np, pbp_data, player_stats, res,
                             book_conceding = NP_BOOK_CONCEDING_SIDE,
-                            dacts_share = NP_POOL_DACTS_SHARE) {
+                            dacts_share = NP_POOL_DACTS_SHARE,
+                            fa_share = NP_FA_POOL_SHARE) {
+  if (!is.numeric(fa_share) || length(fa_share) != 1L || is.na(fa_share) ||
+      fa_share < 0 || fa_share > 1) {
+    cli::cli_abort("{.arg fa_share} must be one number between 0 and 1 inclusive, not {.val {fa_share}}.")
+  }
   pay <- attr(np, "np_payments")
   if (is.null(pay) || nrow(pay) == 0) {
     cli::cli_abort(c(
@@ -2921,12 +2974,17 @@ np_difficulty_terms_for_season <- function(season, pbp_data = NULL, chains = NUL
     cli::cli_alert_info(
       "Booked the missing side of {format(nrow(miss), big.mark = ',')} row{?s} to its team pool ({round(sum(abs(miss$target)), 1)} points).")
   }
-  # DEFENSIVE CREDIT, kept apart. A pool row on the side that did NOT have the
-  # ball with a positive value is credit for the defence: the other side lost
-  # value and nobody was named for causing it. That part is shared partly by
-  # defensive acts (NP_POOL_DACTS_SHARE, below); everything else in the pool --
-  # all blame, and credit on a side's own possession -- by `w` as before. The
-  # pool TOTAL is unchanged, so the invariant below still reads `pool`.
+  # DEFENSIVE CREDIT & FREE-AGAINST BLAME, kept apart by sign.
+  # 1. Defensive credit (`dcred`): a pool row on the side that did NOT have the
+  #    ball with a POSITIVE value (`pool_row > 0`). Shared partly by defensive
+  #    acts (`NP_POOL_DACTS_SHARE`).
+  # 2. Free-Against blame (`fa_blame`): a conceding-side NEGATIVE pool row
+  #    (`pool_row < 0`) either on a Free For* row itself or on the row
+  #    immediately preceding an opponent's Free For* row (where chains names no
+  #    infringer). Strictly disjoint from `dcred` by sign; shared partly by
+  #    box-score `frees_against` (`NP_FA_POOL_SHARE`, falling back to TOG when
+  #    `frees_against` is absent or zero).
+  # The pool TOTAL is unchanged, so the invariant below still reads `pool`.
   act <- unique(p[!is.na(team), .(match_id = as.character(match_id), display_order,
                                   acting = team)])
   dup <- act[, .N, by = .(match_id, display_order)][N > 1]
@@ -2938,7 +2996,43 @@ np_difficulty_terms_for_season <- function(season, pbp_data = NULL, chains = NUL
   }
   prow <- merge(prow, act, by = c("match_id", "display_order"), all.x = TRUE)
   prow[, dcred := !is.na(acting) & team != acting & pool_row > 0]
-  pool <- prow[, .(pool = sum(pool_row), pool_d = sum(pool_row[dcred])), by = .(match_id, team)]
+  if (fa_share > 0 && "description" %in% names(p)) {
+    p_fa_cols <- intersect(c("match_id", "display_order", "description", "team",
+                             "period", "home_points", "away_points"), names(p))
+    p_fa <- data.table::as.data.table(p[, p_fa_cols, with = FALSE])
+    p_fa[, match_id := as.character(match_id)]
+    p_fa <- unique(p_fa, by = c("match_id", "display_order"))
+    data.table::setorder(p_fa, match_id, display_order)
+    p_fa[, `:=`(
+      next_desc_fa = data.table::shift(description, -1L),
+      next_team_fa = data.table::shift(team, -1L)
+    ), by = match_id]
+    if ("period" %in% names(p_fa)) {
+      p_fa[, .same_per := !is.na(period) & period == data.table::shift(period, -1L), by = match_id]
+      p_fa[.same_per == FALSE, `:=`(next_desc_fa = NA_character_, next_team_fa = NA_character_)]
+      p_fa[, .same_per := NULL]
+    }
+    if (all(c("home_points", "away_points") %in% names(p_fa))) {
+      p_fa[, .tot_fa := home_points + away_points]
+      p_fa[, .scored_fa := !is.na(.tot_fa) & !is.na(data.table::shift(.tot_fa, -1L)) &
+             .tot_fa != data.table::shift(.tot_fa, -1L), by = match_id]
+      p_fa[.scored_fa == TRUE, `:=`(next_desc_fa = NA_character_, next_team_fa = NA_character_)]
+      p_fa[, c(".tot_fa", ".scored_fa") := NULL]
+    }
+    prow <- merge(prow, p_fa[, .(match_id, display_order, desc_fa = description,
+                                 next_desc_fa, next_team_fa)],
+                  by = c("match_id", "display_order"), all.x = TRUE)
+    prow[, fa_blame := pool_row < 0 & (
+      (!is.na(acting) & team != acting & desc_fa %chin% NP_FREE_FOR_DESCS) |
+      (!is.na(next_team_fa) & team != next_team_fa & next_desc_fa %chin% NP_FREE_FOR_DESCS)
+    )]
+    prow[, c("desc_fa", "next_desc_fa", "next_team_fa") := NULL]
+  } else {
+    prow[, fa_blame := FALSE]
+  }
+  pool <- prow[, .(pool = sum(pool_row),
+                   pool_d = sum(pool_row[dcred]),
+                   pool_fa = sum(pool_row[fa_blame])), by = .(match_id, team)]
 
   # THE INVARIANT, with an honest note on its reach. Named + pool == the
   # side's charge has real teeth only when `ns` is finite. In the shipped NA
@@ -2984,20 +3078,25 @@ np_difficulty_terms_for_season <- function(season, pbp_data = NULL, chains = NUL
 
   ps <- if (data.table::is.data.table(player_stats)) player_stats else data.table::as.data.table(player_stats)
   dz <- function(x) pmax(dplyr::coalesce(as.numeric(x), 0), 0)
+  has_fa_col <- "frees_against" %in% names(ps)
   lu <- ps[, .(match_id = as.character(match_id), player_id = as.character(player_id),
                tog = pmax(time_on_ground_percentage, 1) / 100,
-               dacts = dz(tackles) + dz(intercepts) + dz(one_percenters))]
+               dacts = dz(tackles) + dz(intercepts) + dz(one_percenters),
+               fa = if (has_fa_col) dz(frees_against) else 0)]
   lu <- merge(lu, unique(np[, .(match_id = as.character(match_id),
                                 player_id = as.character(player_id), team)]),
               by = c("match_id", "player_id"))
   lu[, w := if (identical(NP_TEAM_MARGIN_POOL_BY, "tog")) tog else pmax(dacts, 0.5)]
 
   ros <- merge(lu, pool, by = c("match_id", "team"), all.x = TRUE)
-  ros[is.na(pool), pool := 0][is.na(pool_d), pool_d := 0]
+  ros[is.na(pool), pool := 0][is.na(pool_d), pool_d := 0][is.na(pool_fa), pool_fa := 0]
   # Defensive credit: (1 - k) by `w`, k by each player's share of the side's
-  # defensive acts (tackles + intercepts + one-percenters), panna's rule. A side
-  # with no defensive acts recorded falls back to `w`. Everything else by `w`.
+  # defensive acts (tackles + intercepts + one-percenters), panna's rule.
+  # Free-Against blame: (1 - k_fa) by `w`, k_fa by each player's share of the
+  # side's box-score `frees_against` (falling back to `w` when absent or zero).
+  # Everything else by `w`.
   k <- dacts_share
+  k_fa <- fa_share
   # A side with credit to share but no defensive acts recorded falls back to
   # time on ground. Legitimate for a quiet side; a stats gap looks identical,
   # so say how often it happens rather than doing it silently.
@@ -3007,9 +3106,12 @@ np_difficulty_terms_for_season <- function(season, pbp_data = NULL, chains = NUL
       "{nrow(nd)} team-match{?es} with defensive pool credit have no defensive acts recorded; that credit is shared by time on ground.")
   }
   ros[, share := {
-    ww <- w / sum(w)
-    wd <- if (sum(dacts) > 0) dacts / sum(dacts) else ww
-    (pool - pool_d) * ww + pool_d * ((1 - k) * ww + k * wd)
+    ww  <- w / sum(w)
+    wd  <- if (sum(dacts) > 0) dacts / sum(dacts) else ww
+    wfa <- if (sum(fa) > 0) fa / sum(fa) else ww
+    (pool - pool_d - pool_fa) * ww +
+      pool_d  * ((1 - k)    * ww + k    * wd) +
+      pool_fa * ((1 - k_fa) * ww + k_fa * wfa)
   }, by = .(match_id, team)]
   out <- merge(ros[, .(match_id, team, player_id, tog, share)], namd,
                by = c("match_id", "team", "player_id"), all = TRUE)

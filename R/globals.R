@@ -667,3 +667,11 @@ utils::globalVariables(c(
   "joint_pred_home", "joint_pred_away", "joint_pred_margin", "joint_pred_total",
   "joint_off_diff", "joint_def_diff", "joint_net_diff", "joint_fast_diff"
 ))
+
+# Penalisation fairness (R/epv_50m_penalty.R, R/epv_net_points.R)
+utils::globalVariables(c(
+  ".row_ord", "prev_m", "prev_q", "prev_p", "prev_ha", "prev_desc", "prev_gx", "prev_sec",
+  ".p50", "p_50m_march", "i.p_50m_march",
+  "next_desc_fa", "next_team_fa", "desc_fa", "fa_blame", "pool_fa", "fa",
+  ".same_per", ".tot_fa", ".scored_fa"
+))

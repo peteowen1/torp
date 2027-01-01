@@ -2510,6 +2510,77 @@ NP_STOPPAGE_Y_BREAKS <- c(0, 15, 30)
 #' @keywords internal
 NP_STOPPAGE_SHRINK_N <- 20
 
+#' Route 50m-penalty march EPV windfalls into the attacking team pool
+#'
+#' When a player wins a mark or free kick and is awarded a 50m penalty, the
+#' EPV jump from marching 50m forward sits on the set-piece row's `delta_epv`
+#' (+1.65 pts per 50m across 2021-2026, ~+592 pts in 2026). Previously 100% of
+#' that jump paid into the marker's individual `np_direct` for jogging 50m
+#' unopposed. When \code{TRUE}, `p_50m_march * own_hm` on each set-piece row
+#' (using the smooth probability from \code{score_50m_penalty_prob()}) routes
+#' out of `own_hm` into `team_hm` (`attack_pool`), preserving exact
+#' team-match conservation and lifting year-over-year Net Points stability
+#' (0.6297 -> 0.6317 overall, 0.6178 -> 0.6194 within-position across 2021-2026).
+#' @keywords internal
+NP_50M_ATTACK_POOL <- TRUE
+
+#' Share of the conceding side's free-kick blame pool spread by box-score frees against
+#'
+#' Chains logs explicit `"Free Against"` rows on only ~0.06% of AFL free kicks,
+#' so ~74% of infringer debits leaked onto teammates via TOG (`|FF/FA| = 4.04x`
+#' across 57,404 player-games in 2021-2026: `+0.694` per Free For vs `-0.172`
+#' per Free Against despite FA YoY r = +0.654). Mirroring
+#' \code{NP_POOL_DACTS_SHARE = 0.5} for unnamed defensive credit, in
+#' \code{.np_team_margin()} the conceding side's unnamed negative pool on
+#' \code{NP_FREE_FOR_DESCS} rows and on rows immediately preceding an opponent's
+#' \code{NP_FREE_FOR_DESCS} row (`pool_fa`, strictly disjoint from `pool_d` by
+#' sign) is split `1 - k_fa` by time on ground and `k_fa` by each player's
+#' share of his team's box-score `frees_against` (falling back cleanly to TOG
+#' when `frees_against` is absent or zero). At 0.50 across 2021-2026: exact
+#' conservation (max gap 5.7e-14), `|FF/FA|` drops 4.04x -> 1.08x (`+0.675` vs
+#' `-0.627`), and key-forward vs key-defender gap narrows 0.251 -> 0.232.
+#' @keywords internal
+NP_FA_POOL_SHARE <- 0.50
+
+#' Play-by-play descriptions representing free kicks awarded to a team
+#' @keywords internal
+NP_FREE_FOR_DESCS <- c(
+  "Free For", "Free For: In Possession", "Free Advantage",
+  "Free For: Off The Ball", "Free For: Before the Bounce"
+)
+
+#' Set-piece descriptions that can precede a 50m-penalty march
+#' @keywords internal
+NP_50M_SET_PIECE_DESCS <- c(
+  "Uncontested Mark", "Contested Mark", "Mark On Lead",
+  "Free For", "Free For: In Possession",
+  "Free For: Off The Ball", "Free For: Before the Bounce"
+)
+
+#' Disposal descriptions that complete a 50m-penalty march
+#' @keywords internal
+NP_50M_DISP_DESCS <- c("Kick", "Handball", "Ground Kick")
+
+#' Frozen 2-component tied-covariance GMM parameters for 50m penalty scoring
+#'
+#' Fitted strictly on seasons 2021-2023 on `(adv_ratio, shortfall / 20, log1p(dt_sec))`
+#' with tied covariance (exact linear log-odds, globally monotonic with zero
+#' Gaussian tail reversal) plus smooth logistic forward-advance physical gates.
+#' Weights stored at 4 decimal places for JSON manifest round-trip parity.
+#' Detects 100% of explicit forward chains 50m events (p >= 0.95) while assigning
+#' p < 0.001 to stationary set shots and normal 10m play-ons.
+#' @keywords internal
+NP_50M_GMM_PARAMS <- list(
+  intercept      = -4.9531,
+  w_adv_ratio    =  4.4013,
+  w_shortfall_20 = -12.6841,
+  w_log_dt       =  5.3713,
+  gate_dx_mid    = 14.0,
+  gate_dx_scale  =  2.0,
+  gate_gx_mid    = 18.0,
+  gate_gx_scale  =  2.0
+)
+
 #' Whether non-TOG-adjusted rate stats count unplayed rounds as exposure
 #'
 #' dream_team_points and rating_points use one unit of exposure per row. With

@@ -111,6 +111,15 @@
     # acts split pays out, so together they move every player-game.
     NP_BOOK_CONCEDING_SIDE = NP_BOOK_CONCEDING_SIDE,
     NP_POOL_DACTS_SHARE = NP_POOL_DACTS_SHARE,
+    # Penalisation fairness (2027-01-01, gated strictly on 2021-2026):
+    # smooth 2-comp GMM 50m-march attack-pool routing and box-score
+    # frees_against blame-pool routing (exact < 1e-12 team-match conservation).
+    NP_50M_ATTACK_POOL = NP_50M_ATTACK_POOL,
+    NP_FA_POOL_SHARE = NP_FA_POOL_SHARE,
+    NP_FREE_FOR_DESCS = as.list(NP_FREE_FOR_DESCS),
+    NP_50M_SET_PIECE_DESCS = as.list(NP_50M_SET_PIECE_DESCS),
+    NP_50M_DISP_DESCS = as.list(NP_50M_DISP_DESCS),
+    NP_50M_GMM_PARAMS = NP_50M_GMM_PARAMS,
     # Pete's four rules from the 2026-09-09 scenarios review. Each moves
     # published numbers: the blame pool re-splits every lost possession, the
     # siren rule moves ~5 points a match off named players, the uncontested
