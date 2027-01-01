@@ -28,7 +28,8 @@ build_net_points(
   stoppage_loser_share = NP_STOPPAGE_LOSER_SHARE,
   difficulty_models = NULL,
   difficulty_half = NULL,
-  return_fit = FALSE
+  return_fit = FALSE,
+  pen50_attack_pool = NP_50M_ATTACK_POOL
 )
 }
 \arguments{
@@ -138,6 +139,10 @@ given.}
 \item{return_fit}{Attach what this call priced on -- the stoppage baseline,
 the difficulty and contest models and the field half-length -- as
 attribute \code{np_fit}, so a season run can save it for the live path.}
+
+\item{pen50_attack_pool}{Logical; when \code{TRUE} (default \code{NP_50M_ATTACK_POOL}),
+route \code{p_50m_march * own_hm} on set-piece 50m-penalty march rows out of the
+marker's individual \code{np_direct} into the attacking team pool (\code{np_team}).}
 }
 \value{
 A data.table with one row per player-match \strong{that had at least one

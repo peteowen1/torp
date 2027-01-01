@@ -4,7 +4,16 @@
 \alias{.np_credit_terms}
 \title{Decide, per ledger row, who is paid what}
 \usage{
-.np_credit_terms(led, credit, alpha, phi, beta = 0, omega = 0, terms = NULL)
+.np_credit_terms(
+  led,
+  credit,
+  alpha,
+  phi,
+  beta = 0,
+  omega = 0,
+  terms = NULL,
+  pen50_attack_pool = NP_50M_ATTACK_POOL
+)
 }
 \arguments{
 \item{led}{Ledger from \code{.np_build_ledger()}.}
@@ -20,6 +29,9 @@
 \item{omega}{Offence team-pool share (difficulty).}
 
 \item{terms}{Output of \code{.np_difficulty_terms()}, or \code{NULL} under flat.}
+
+\item{pen50_attack_pool}{Logical; when \code{TRUE}, route \code{p_50m_march * own_hm}
+on set-piece 50m-march rows out of \code{own_hm} into \code{team_hm} (\code{attack_pool}).}
 }
 \value{
 \code{led} with \code{kind}, \code{row_role} (\code{"decision"} on a kick or handball,

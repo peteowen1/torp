@@ -10,7 +10,8 @@
   player_stats,
   res,
   book_conceding = NP_BOOK_CONCEDING_SIDE,
-  dacts_share = NP_POOL_DACTS_SHARE
+  dacts_share = NP_POOL_DACTS_SHARE,
+  fa_share = NP_FA_POOL_SHARE
 )
 }
 \arguments{
