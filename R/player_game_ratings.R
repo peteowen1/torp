@@ -468,6 +468,9 @@ player_season_ratings <- function(season_val = get_afl_season(),
 #' @keywords internal
 .compute_player_season_ratings <- function(player_game_ratings_df, per80 = FALSE) {
   df <- data.table::as.data.table(player_game_ratings_df)
+  if (nrow(df) == 0L || !all(c("season", "player_name", "player_id", "team_id") %in% names(df))) {
+    return(data.table::data.table())
+  }
 
   # Backward compat: older player_game_ratings parquets on torpdata have a
   # `position` column (the 6-way class); it was renamed to `position_group`
