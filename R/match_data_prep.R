@@ -560,12 +560,17 @@
 #' @keywords internal
 .fetch_forecast_weather <- function(fixtures_upcoming, all_grounds) {
   if (nrow(fixtures_upcoming) == 0) return(tibble::tibble())
-  if (!requireNamespace("sportweather", quietly = TRUE)) {
+  sw_pkg <- "sportweather"
+  if (!nzchar(system.file(package = sw_pkg))) {
     cli::cli_warn(
       "Package {.pkg sportweather} is not installed -- predictions will use median weather imputation"
     )
     return(tibble::tibble())
   }
+  sw_lookup_venue <- getExportedValue(sw_pkg, "sw_lookup_venue")
+  sw_cache_dir <- getExportedValue(sw_pkg, "sw_cache_dir")
+  sw_fetch_hourly <- getExportedValue(sw_pkg, "sw_fetch_hourly")
+
   all_grounds <- .add_supplementary_grounds(all_grounds)
 
   fixtures_geo <- fixtures_upcoming |>
@@ -580,7 +585,7 @@
   # Fill any ground missing from torp's ground table via shared sportweather AFL registry
   missing_geo <- is.na(fixtures_geo$Latitude) | is.na(fixtures_geo$Longitude)
   if (any(missing_geo)) {
-    sw_v <- sportweather::sw_lookup_venue(fixtures_geo$venue[missing_geo], sport = "afl")
+    sw_v <- sw_lookup_venue(fixtures_geo$venue[missing_geo], sport = "afl")
     fixtures_geo$Latitude[missing_geo] <- ifelse(
       is.na(fixtures_geo$Latitude[missing_geo]), sw_v$lat, fixtures_geo$Latitude[missing_geo]
     )
@@ -603,12 +608,12 @@
       min_date = min(match_date), max_date = max(match_date), .groups = "drop"
     )
 
-  cache_dir <- sportweather::sw_cache_dir()
+  cache_dir <- sw_cache_dir()
   all_hourly <- list()
   for (i in seq_len(nrow(venue_dates))) {
     vd <- venue_dates[i, ]
     hourly <- tryCatch({
-      sw_h <- sportweather::sw_fetch_hourly(
+      sw_h <- sw_fetch_hourly(
         lat = vd$Latitude, lon = vd$Longitude,
         start_date = vd$min_date, end_date = vd$max_date,
         mode = "forecast", cache_dir = cache_dir
