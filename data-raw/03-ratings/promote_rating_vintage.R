@@ -74,8 +74,11 @@ m$vintages[[FROM]]$file <- preserved
 # score it.
 pbp_id <- torp:::.lookup_pbp_model_id()
 if (is.na(pbp_id)) stop("could not read the published EP/WP model id; refusing to promote an unguarded vintage")
-stale_pbp <- torp:::.stale_pbp_seasons(pbp_id, torp:::.read_pbp_model_stamps(),
-                                        seq.int(torp:::AFL_MIN_SEASON, as.integer(get_afl_season())))
+stamps <- torp:::.read_pbp_model_stamps()
+last_stamped <- suppressWarnings(max(as.integer(names(stamps)), na.rm = TRUE))
+if (!is.finite(last_stamped)) last_stamped <- torp:::AFL_MIN_SEASON
+stale_pbp <- torp:::.stale_pbp_seasons(pbp_id, stamps,
+                                        seq.int(torp:::AFL_MIN_SEASON, last_stamped))
 if (length(stale_pbp)) stop("play-by-play for ", paste(stale_pbp, collapse = ","), " is not on the published models (",
                             pbp_id, "); run data-raw/03-ratings/rebuild_pbp_on_current_models.R first")
 say("EP/WP models for the ", TO, " entry: ", pbp_id, " (every season's play-by-play stamped with them)")
