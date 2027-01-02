@@ -556,10 +556,21 @@
   weather_df
 }
 
-#' Fetch forecast weather from Open-Meteo API
+#' Fetch forecast weather via shared `sportweather` package (Open-Meteo + Parquet cache)
 #' @keywords internal
 .fetch_forecast_weather <- function(fixtures_upcoming, all_grounds) {
   if (nrow(fixtures_upcoming) == 0) return(tibble::tibble())
+  sw_pkg <- "sportweather"
+  if (!nzchar(system.file(package = sw_pkg))) {
+    cli::cli_warn(
+      "Package {.pkg sportweather} is not installed -- predictions will use median weather imputation"
+    )
+    return(tibble::tibble())
+  }
+  sw_lookup_venue <- getExportedValue(sw_pkg, "sw_lookup_venue")
+  sw_cache_dir <- getExportedValue(sw_pkg, "sw_cache_dir")
+  sw_fetch_hourly <- getExportedValue(sw_pkg, "sw_fetch_hourly")
+
   all_grounds <- .add_supplementary_grounds(all_grounds)
 
   fixtures_geo <- fixtures_upcoming |>
@@ -569,8 +580,22 @@
         dplyr::select(venue, Latitude, Longitude) |>
         dplyr::distinct(venue, .keep_all = TRUE),
       by = "venue"
-    ) |>
-    dplyr::filter(!is.na(Latitude))
+    )
+
+  # Fill any ground missing from torp's ground table via shared sportweather AFL registry
+  missing_geo <- is.na(fixtures_geo$Latitude) | is.na(fixtures_geo$Longitude)
+  if (any(missing_geo)) {
+    sw_v <- sw_lookup_venue(fixtures_geo$venue[missing_geo], sport = "afl")
+    fixtures_geo$Latitude[missing_geo] <- ifelse(
+      is.na(fixtures_geo$Latitude[missing_geo]), sw_v$lat, fixtures_geo$Latitude[missing_geo]
+    )
+    fixtures_geo$Longitude[missing_geo] <- ifelse(
+      is.na(fixtures_geo$Longitude[missing_geo]), sw_v$lon, fixtures_geo$Longitude[missing_geo]
+    )
+  }
+
+  fixtures_geo <- fixtures_geo |>
+    dplyr::filter(!is.na(Latitude), !is.na(Longitude))
 
   if (nrow(fixtures_geo) == 0) return(tibble::tibble())
 
@@ -583,53 +608,29 @@
       min_date = min(match_date), max_date = max(match_date), .groups = "drop"
     )
 
+  cache_dir <- sw_cache_dir()
   all_hourly <- list()
-  sw_pkg <- "sportweather"
-  use_sw <- nzchar(system.file(package = sw_pkg))
   for (i in seq_len(nrow(venue_dates))) {
     vd <- venue_dates[i, ]
     hourly <- tryCatch({
-      if (use_sw) {
-        sw_h <- getExportedValue(sw_pkg, "sw_fetch_hourly")(
-          lat = vd$Latitude, lon = vd$Longitude,
-          start_date = vd$min_date, end_date = vd$max_date,
-          mode = "forecast", cache_dir = NULL
-        )
-        if (nrow(sw_h) == 0L) NULL else tibble::tibble(
-          time = sw_h$time,
-          temperature_2m = sw_h$temp_c,
-          precipitation = sw_h$rain_mm,
-          wind_speed_10m = sw_h$wind_kmh,
-          relative_humidity_2m = sw_h$humidity,
-          venue = vd$venue
-        )
-      } else {
-        resp <- httr2::request("https://api.open-meteo.com/v1/forecast") |>
-          httr2::req_url_query(
-            latitude = vd$Latitude, longitude = vd$Longitude,
-            start_date = format(vd$min_date, "%Y-%m-%d"),
-            end_date = format(vd$max_date, "%Y-%m-%d"),
-            hourly = "temperature_2m,precipitation,wind_speed_10m,relative_humidity_2m",
-            timezone = "UTC"
-          ) |>
-          httr2::req_retry(max_tries = 3, backoff = ~ 2) |>
-          httr2::req_perform() |>
-          httr2::resp_body_json()
-        tibble::tibble(
-          time = as.POSIXct(unlist(resp$hourly$time), format = "%Y-%m-%dT%H:%M", tz = "UTC"),
-          temperature_2m = as.numeric(unlist(resp$hourly$temperature_2m)),
-          precipitation = as.numeric(unlist(resp$hourly$precipitation)),
-          wind_speed_10m = as.numeric(unlist(resp$hourly$wind_speed_10m)),
-          relative_humidity_2m = as.numeric(unlist(resp$hourly$relative_humidity_2m)),
-          venue = vd$venue
-        )
-      }
+      sw_h <- sw_fetch_hourly(
+        lat = vd$Latitude, lon = vd$Longitude,
+        start_date = vd$min_date, end_date = vd$max_date,
+        mode = "forecast", cache_dir = cache_dir
+      )
+      if (nrow(sw_h) == 0L) NULL else tibble::tibble(
+        time = sw_h$time,
+        temperature_2m = sw_h$temp_c,
+        precipitation = sw_h$rain_mm,
+        wind_speed_10m = sw_h$wind_kmh,
+        relative_humidity_2m = sw_h$humidity,
+        venue = vd$venue
+      )
     }, error = function(e) {
       cli::cli_warn("Forecast failed for {vd$venue}: {conditionMessage(e)}")
       NULL
     })
-    if (!is.null(hourly)) all_hourly[[i]] <- hourly
-    Sys.sleep(OPEN_METEO_RATE_LIMIT_SECONDS)
+    if (!is.null(hourly)) all_hourly[[length(all_hourly) + 1L]] <- hourly
   }
 
   n_failed <- nrow(venue_dates) - length(all_hourly)

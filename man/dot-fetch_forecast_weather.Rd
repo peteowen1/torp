@@ -2,11 +2,11 @@
 % Please edit documentation in R/match_data_prep.R
 \name{.fetch_forecast_weather}
 \alias{.fetch_forecast_weather}
-\title{Fetch forecast weather from Open-Meteo API}
+\title{Fetch forecast weather via shared \code{sportweather} package (Open-Meteo + Parquet cache)}
 \usage{
 .fetch_forecast_weather(fixtures_upcoming, all_grounds)
 }
 \description{
-Fetch forecast weather from Open-Meteo API
+Fetch forecast weather via shared \code{sportweather} package (Open-Meteo + Parquet cache)
 }
 \keyword{internal}
