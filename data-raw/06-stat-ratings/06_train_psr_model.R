@@ -1,13 +1,18 @@
 # 06_train_psr_model.R
 # ====================
-# Train PSR model: separate home/away stat rating features for cleaner
-# offense/defense decomposition.
-#
-# OSR model: home_score ~ home_ratings + away_ratings
-# DSR model: away_score ~ home_ratings + away_ratings
-# Margin model: margin ~ home_ratings + away_ratings
+# Train PSR model:
+#   - Margin (PSR) model: strictly antisymmetric `home - away` stat rating
+#     differences (48 features, standardized by symmetric pooled single-team
+#     training SD, intercept = HGA). Halves parameter count vs 96 separate
+#     home/away features, guarantees exact Home<->Away antisymmetry
+#     (`margin(H, A) - HGA == -(margin(A, H) - HGA)`), avoids inflating
+#     between-season correlated stats (where diff_sd << team_sd), and maps
+#     1-to-1 onto `inst/extdata/psr_coefficients.csv` (`beta`, `sd = team_sd`).
+#   - OSR model: home_score ~ home_ratings + away_ratings (excl. defensive stats)
+#   - DSR model: stacked symmetric opp_score ~ sign-constrained own_def + opp_all
 #
 # Player attribution:
+#   PSR = Σ β_margin × rating/team_sd
 #   OSR = Σ β_own_off × rating/sd  (your ratings → your team scores more)
 #   DSR = -Σ β_opp_def × rating/sd (your ratings → opponent scores less)
 #
@@ -111,8 +116,8 @@ cli::cli_inform("{length(rating_cols)} stat rating columns for PSR training")
 ratings_join <- stat_ratings[, c("player_id", "season", "round", "pos_group", rating_cols), with = FALSE]
 merged <- merge(teams, ratings_join, by = c("player_id", "season", "round"), all.x = TRUE)
 
-# Impute. With a cutoff set, the means come from training seasons only.
-impute_src <- if (psr_cutoff_set) merged[season <= psr_train_through] else merged
+# Impute missing stat ratings using strictly training-season means (no future leakage).
+impute_src <- merged[season <= psr_train_through]
 pos_means <- impute_src[!is.na(pos_group), lapply(.SD, mean, na.rm = TRUE),
                         by = pos_group, .SDcols = rating_cols]
 global_means <- impute_src[, lapply(.SD, mean, na.rm = TRUE), .SDcols = rating_cols]
@@ -176,15 +181,30 @@ match_df[, weightz := weightz / mean(weightz, na.rm = TRUE)]
 train_idx <- which(match_df$season <= psr_train_through)
 test_idx <- which(match_df$season > psr_train_through)
 
-# Standardize by training SD
+# Standardize by training SD (home/away matrix for OSR & DSR)
 all_feat_cols <- c(home_cols, away_cols)
 X_raw <- as.matrix(match_df[, all_feat_cols, with = FALSE])
-train_sds <- apply(X_raw[train_idx, ], 2, sd)
+train_sds <- apply(X_raw[train_idx, , drop = FALSE], 2, sd)
 train_sds[train_sds == 0] <- 1
 X <- sweep(X_raw, 2, train_sds, "/")
 
-X_train <- X[train_idx, ]
-X_test <- X[test_idx, ]
+X_train <- X[train_idx, , drop = FALSE]
+X_test <- X[test_idx, , drop = FALSE]
+
+# Antisymmetric margin feature matrix: (home - away) / pooled_team_sd
+# Uses symmetric pooled single-team SD across home & away training rows so
+# swapping home<->away leaves team_sds identical and negates X_margin exactly,
+# without inflating stats with high home-away correlation (diff_sd << team_sd).
+H_raw <- as.matrix(match_df[, home_cols, with = FALSE])
+A_raw <- as.matrix(match_df[, away_cols, with = FALSE])
+D_raw <- H_raw - A_raw
+colnames(D_raw) <- rating_cols
+team_sds <- apply(rbind(H_raw[train_idx, , drop = FALSE], A_raw[train_idx, , drop = FALSE]), 2, sd)
+team_sds[team_sds == 0] <- 1
+X_margin <- sweep(D_raw, 2, team_sds, "/")
+X_train_margin <- X_margin[train_idx, , drop = FALSE]
+X_test_margin <- X_margin[test_idx, , drop = FALSE]
+
 w_train <- match_df$weightz[train_idx]
 
 y_margin_train <- match_df$home_margin[train_idx]
@@ -275,7 +295,7 @@ dsr_upper[paste0("own_", dsr_pos_stats)] <- 0
 dsr_lower[paste0("own_", dsr_neg_stats)] <- 0
 
 cli::cli_h1("Fitting models")
-cli::cli_inform("Margin: {ncol(X_train)} features | OSR: {ncol(X_train_osr)} features (excl {length(osr_exclude_cols)} defensive) | DSR: {length(dsr_def_stats)} constrained defensive features + {length(stat_names_all)} opp controls")
+cli::cli_inform("Margin (antisymmetric diff): {ncol(X_train_margin)} features | OSR: {ncol(X_train_osr)} features (excl {length(osr_exclude_cols)} defensive) | DSR: {length(dsr_def_stats)} constrained defensive features + {length(stat_names_all)} opp controls")
 
 alpha_grid <- c(0, 0.25, 0.5, 0.75, 1)
 
@@ -303,28 +323,38 @@ fit_model <- function(X_tr, X_te, y_tr, y_te, label,
                  lower.limits = lower_lim, upper.limits = upper_lim)
 
   p_tr <- as.numeric(predict(mdl, X_tr))
-  p_te <- as.numeric(predict(mdl, X_te))
-
-  cli::cli_inform("{label}: alpha={best_a}, CV RMSE={round(sqrt(best_cvm), 2)}, Train RMSE={round(rmse(y_tr, p_tr), 2)}, Test RMSE={round(rmse(y_te, p_te), 2)}, Test R2={round(r2(y_te, p_te), 3)}")
+  if (nrow(X_te) > 0) {
+    p_te <- as.numeric(predict(mdl, X_te))
+    te_rmse <- rmse(y_te, p_te)
+    te_r2 <- r2(y_te, p_te)
+    cli::cli_inform("{label}: alpha={best_a}, CV RMSE={round(sqrt(best_cvm), 2)}, Train RMSE={round(rmse(y_tr, p_tr), 2)}, Test RMSE={round(te_rmse, 2)}, Test R2={round(te_r2, 3)}")
+  } else {
+    p_te <- numeric(0)
+    te_rmse <- NA_real_
+    cli::cli_inform("{label}: alpha={best_a}, CV RMSE={round(sqrt(best_cvm), 2)}, Train RMSE={round(rmse(y_tr, p_tr), 2)}, Test: none")
+  }
 
   cs <- as.matrix(coef(mdl))
 
   list(model = mdl, coefs = cs, best_alpha = best_a, pred_test = p_te,
-       test_rmse = rmse(y_te, p_te), feature_cols = colnames(X_tr))
+       test_rmse = te_rmse, feature_cols = colnames(X_tr))
 }
 
-margin_fit <- fit_model(X_train, X_test, y_margin_train, y_margin_test, "Margin (PSR)")
+margin_fit <- fit_model(X_train_margin, X_test_margin, y_margin_train, y_margin_test, "Margin (PSR antisymmetric)")
 off_fit <- fit_model(X_train_osr, X_test_osr, y_off_train, y_off_test, "Offense (OSR)")
 def_fit <- fit_model(dsr_st_tr$X, dsr_st_te$X, dsr_st_tr$y, dsr_st_te$y, "Defense (DSR constrained)",
                      w_tr = dsr_st_tr$w, fid = dsr_st_tr$foldid,
                      lower_lim = dsr_lower, upper_lim = dsr_upper)
 
 # PSR match prediction (off - def as margin proxy, using away_score rows of def_fit)
-pred_psr_combined <- off_fit$pred_test - def_fit$pred_test[seq_along(test_idx)]
-
-cat(sprintf("\nPSR (off - def): Test RMSE=%.2f, MAE=%.2f, R2=%.3f\n",
-  rmse(y_margin_test, pred_psr_combined), mae(y_margin_test, pred_psr_combined),
-  r2(y_margin_test, pred_psr_combined)))
+if (length(test_idx) > 0) {
+  pred_psr_combined <- off_fit$pred_test - def_fit$pred_test[seq_along(test_idx)]
+  cat(sprintf("\nPSR (off - def): Test RMSE=%.2f, MAE=%.2f, R2=%.3f\n",
+    rmse(y_margin_test, pred_psr_combined), mae(y_margin_test, pred_psr_combined),
+    r2(y_margin_test, pred_psr_combined)))
+} else {
+  pred_psr_combined <- numeric(0)
+}
 
 # 4. Extract offense/defense coefficients ----
 cli::cli_h1("Extracting player-level coefficients")
@@ -378,16 +408,15 @@ dsr_coef_df <- data.frame(
   stringsAsFactors = FALSE
 )
 
-# Margin model: average home and away perspectives too
+# Margin model: strictly antisymmetric (home - away) / team_sds fit maps
+# 1-to-1 onto psr_coefficients.csv without post-hoc home/away averaging.
 margin_cs <- margin_fit$coefs
-margin_home_beta <- margin_cs[paste0("home_", rating_cols), 1]
-margin_away_beta <- margin_cs[paste0("away_", rating_cols), 1]
-psr_beta <- (margin_home_beta - margin_away_beta) / 2
+psr_beta <- margin_cs[rating_cols, 1]
 
 psr_coef_df <- data.frame(
   stat_name = sub("_rating$", "", rating_cols),
   beta = as.numeric(psr_beta),
-  sd = as.numeric(home_sds),
+  sd = as.numeric(team_sds),
   stringsAsFactors = FALSE
 )
 
@@ -480,11 +509,11 @@ model_out <- list(
   psr_coef_df = psr_coef_df, osr_coef_df = osr_coef_df, dsr_coef_df = dsr_coef_df,
   margin_intercept = margin_fit$coefs[1, 1],
   off_intercept = off_fit$coefs[1, 1], def_intercept = def_fit$coefs[1, 1],
-  train_sds = train_sds, home_sds = home_sds,
+  train_sds = train_sds, home_sds = home_sds, team_sds = team_sds,
   rating_cols = rating_cols,
   train_seasons = sort(unique(train_seasons)),
   test_rmse_margin = margin_fit$test_rmse,
-  test_rmse_psr = rmse(y_margin_test, pred_psr_combined)
+  test_rmse_psr = if (length(test_idx) > 0) rmse(y_margin_test, pred_psr_combined) else NA_real_
 )
 saveRDS(model_out, file.path(if (nzchar(psr_out_dir)) psr_out_dir else cache_dir, "psr_model.rds"))
 
