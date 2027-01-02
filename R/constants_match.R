@@ -454,6 +454,11 @@ LIVE_LOCK_FIRST_SEASON <- 2026L
 # 2024-2026 n = 650, 2027 frozen): delivers -0.167 MAE (p = 0.004) /
 # -0.00503 Win LL (p = 0.003) on top of full Prod v7, winning all 3 OOS
 # seasons on MAE & LL, plus -0.617 Total MAE (p = 0.0044) vs weather-only.
+#' Whether the production Huber-Ortho match pipeline uses Joint Off/Def +
+#' Interstate/Venue Ridge (`fit_afl_joint_team_strength()`) instead of legacy
+#' margin-only two-horizon Ridge (`fit_afl_ridge_xscore()`).
+#' @keywords internal
+MATCH_USE_JOINT_RIDGE <- TRUE
 JOINT_TEAM_XSCORE_WEIGHT <- 1.0
 JOINT_TEAM_HALFLIFE_DAYS <- 150
 JOINT_TEAM_LAMBDA <- 0.5
