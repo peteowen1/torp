@@ -36,13 +36,23 @@
 #' @param df A dataframe containing play-by-play data.
 #' @param reference_date Date used for computing game recency weights.
 #'   Defaults to \code{Sys.Date()}. Set explicitly for reproducible historical analysis.
+#' @param prior_shift Optional causal Bayes prior-shift calibration passed to
+#'   \code{get_epv_preds()}: \code{NULL} (default, legacy bit-identical output),
+#'   \code{TRUE} (computes strictly causal priors from \code{df} via
+#'   \code{\link{compute_ep_causal_priors}}), a length-5 named prior vector, or
+#'   a match-level table from \code{\link{compute_ep_causal_priors}}.
+#' @param train_prior Named length-5 training-window class prior vector used
+#'   when \code{prior_shift} is active (default \code{EP_PRIOR_SHIFT_TRAIN_DEFAULT}).
 #'
 #' @return A dataframe with additional EPV-related variables.
 #' @export
 #' @importFrom dplyr mutate case_when if_else lead lag group_by ungroup bind_cols
 #' @importFrom lubridate as_date
 #' @importFrom cli cli_abort
-add_epv_vars <- function(df, reference_date = Sys.Date()) {
+add_epv_vars <- function(df,
+                         reference_date = Sys.Date(),
+                         prior_shift = NULL,
+                         train_prior = EP_PRIOR_SHIFT_TRAIN_DEFAULT) {
   # Input validation
   if (!is.data.frame(df)) {
     cli::cli_abort("Input 'df' must be a data frame.")
@@ -52,7 +62,7 @@ add_epv_vars <- function(df, reference_date = Sys.Date()) {
     cli::cli_abort("Input data frame cannot be empty.")
   }
   
-  base_ep_preds <- get_epv_preds(df)
+  base_ep_preds <- get_epv_preds(df, prior_shift = prior_shift, train_prior = train_prior)
 
   if (nrow(base_ep_preds) != nrow(df)) {
     cli::cli_abort("EP prediction count mismatch: expected {nrow(df)}, got {nrow(base_ep_preds)}")
@@ -421,12 +431,20 @@ add_shot_vars <- function(df,
 #' This function generates EPV predictions for the input data.
 #'
 #' @param df A dataframe containing play-by-play data.
+#' @param prior_shift Optional causal Bayes prior-shift calibration: \code{NULL}
+#'   (default, identity), \code{TRUE} (derive strictly causal priors from
+#'   \code{df} via [compute_ep_causal_priors()]), a length-5 named vector, or a
+#'   match-level table from [compute_ep_causal_priors()].
+#' @param train_prior Named length-5 training-window class prior vector used
+#'   when \code{prior_shift} is active.
 #'
 #' @return A dataframe with EPV predictions.
 #' @keywords internal
 #' @importFrom stats predict model.matrix
 #' @importFrom utils data
-get_epv_preds <- function(df) {
+get_epv_preds <- function(df,
+                          prior_shift = NULL,
+                          train_prior = EP_PRIOR_SHIFT_TRAIN_DEFAULT) {
   ep_model <- load_model_with_fallback("ep")
 
   # Log prediction event
@@ -460,6 +478,22 @@ get_epv_preds <- function(df) {
       preds <- as.data.frame(matrix(preds_raw, ncol = 5, byrow = TRUE))
     }
     colnames(preds) <- c("opp_goal", "opp_behind", "behind", "goal", "no_score")
+
+    # Optional strictly causal Bayes prior-shift calibration (R/ep_prior_shift.R)
+    if (!is.null(prior_shift) && !isFALSE(prior_shift)) {
+      cp <- if (isTRUE(prior_shift)) {
+        compute_ep_causal_priors(df, train_prior = train_prior)
+      } else {
+        prior_shift
+      }
+      mids <- if ("match_id" %in% names(df)) df$match_id else NULL
+      preds <- apply_ep_prior_shift(
+        preds,
+        causal_priors = cp,
+        train_prior   = train_prior,
+        match_ids     = mids
+      )
+    }
 
     # Log successful prediction. The summary is only built when debug logging
     # is on, so production runs skip the full-frame rowSums.

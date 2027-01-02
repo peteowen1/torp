@@ -154,6 +154,18 @@ price_afl_derivatives <- function(pred_margin,
 #' by `-0.01310` (`0.68545 -> 0.67235`). Retractable-roof venues (Marvel/Docklands)
 #' automatically zero out rain and wind effects.
 #'
+#' @details
+#' **Legacy static pricer (`<= 2023` hardcoded intercept):** Retained for
+#' backward compatibility only. Because AFL scoring drifted from `159.5` pts
+#' (`2021`) to `178.6` pts (`2026`), the fixed intercept (`71.3854`)
+#' under-predicts `2026` totals by `+9.04` pts (`2024-2026` overall `+5.00`
+#' pts). For all live/production total-points scoring, prefer the
+#' dynamically-anchored causal Ridge pipeline
+#' ([build_afl_total_points_features()] with `use_joint_ridge = TRUE` and
+#' default `ewma_halflife = 60` + [fit_afl_total_points_model()] +
+#' [predict_afl_total_points_model()], `2024-2026` bias `+0.44` pts, RMSE
+#' `27.586` vs `28.597`).
+#'
 #' @param team_exp_xtot Expected combined points from lagged team xScore pace
 #'   `0.5 * (home_xpf + away_xpa + away_xpf + home_xpa)` (default `165.0`).
 #' @param venue_par Lagged shrunk venue total scoring par (default `165.0`).

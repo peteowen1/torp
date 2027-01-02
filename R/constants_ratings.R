@@ -2615,3 +2615,34 @@ STAT_RATE_NONTOG_EXCLUDE_UNPLAYED <- TRUE
 #' and it is in \code{.rating_defining_constants()}.
 #' @keywords internal
 STAT_RATE_LISTED_POS_PRIOR <- TRUE
+
+
+# EP Causal Prior-Shift Calibration Constants
+# -------------------------------------------
+# Post-hoc 5-class Bayes prior-shift calibration for the uniform-trained EP
+# model (R/ep_prior_shift.R). Verified strictly temporally on 2025 (stable,
+# neutral dLL = +0.00011, p = 0.703) and 2026 (scoring surge +9.8 pts/match,
+# dLL = -0.00113 [-0.00177, -0.00044], p = 0.0010, cutting exp_pts bias -69%
+# overall and -83% in R7-GF).
+
+#' Canonical 5-class EP outcome column order
+#' @keywords internal
+EP_CLASS_NAMES <- c("opp_goal", "opp_behind", "behind", "goal", "no_score")
+
+#' Default match half-life for causal EP class-prior EWMA
+#' @keywords internal
+EP_PRIOR_SHIFT_HALFLIFE_MATCHES <- 40
+
+#' Default pseudo-match shrinkage strength toward the training-window EP prior
+#' @keywords internal
+EP_PRIOR_SHIFT_PRIOR_N <- 20
+
+#' Empirical 2021-2025 EP training-window class frequencies (n = 1,749,117 rows)
+#' @keywords internal
+EP_PRIOR_SHIFT_TRAIN_DEFAULT <- c(
+  opp_goal   = 0.1879,
+  opp_behind = 0.1757,
+  behind     = 0.2600,
+  goal       = 0.3122,
+  no_score   = 0.0642
+)

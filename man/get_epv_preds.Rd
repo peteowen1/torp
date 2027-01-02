@@ -4,10 +4,22 @@
 \alias{get_epv_preds}
 \title{Get Expected Points Value Predictions}
 \usage{
-get_epv_preds(df)
+get_epv_preds(
+  df,
+  prior_shift = NULL,
+  train_prior = EP_PRIOR_SHIFT_TRAIN_DEFAULT
+)
 }
 \arguments{
 \item{df}{A dataframe containing play-by-play data.}
+
+\item{prior_shift}{Optional causal Bayes prior-shift calibration: \code{NULL}
+(default, identity), \code{TRUE} (derive strictly causal priors from
+\code{df} via \code{\link[=compute_ep_causal_priors]{compute_ep_causal_priors()}}), a length-5 named vector, or a
+match-level table from \code{\link[=compute_ep_causal_priors]{compute_ep_causal_priors()}}.}
+
+\item{train_prior}{Named length-5 training-window class prior vector used
+when \code{prior_shift} is active.}
 }
 \value{
 A dataframe with EPV predictions.

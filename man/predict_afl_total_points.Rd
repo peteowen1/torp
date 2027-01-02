@@ -65,3 +65,15 @@ cuts Total Match Points RMSE from \code{31.23 -> 28.77} (\code{-2.46} pts; wet-g
 by \code{-0.01310} (\code{0.68545 -> 0.67235}). Retractable-roof venues (Marvel/Docklands)
 automatically zero out rain and wind effects.
 }
+\details{
+\strong{Legacy static pricer (\verb{<= 2023} hardcoded intercept):} Retained for
+backward compatibility only. Because AFL scoring drifted from \code{159.5} pts
+(\code{2021}) to \code{178.6} pts (\code{2026}), the fixed intercept (\code{71.3854})
+under-predicts \code{2026} totals by \code{+9.04} pts (\code{2024-2026} overall \code{+5.00}
+pts). For all live/production total-points scoring, prefer the
+dynamically-anchored causal Ridge pipeline
+(\code{\link[=build_afl_total_points_features]{build_afl_total_points_features()}} with \code{use_joint_ridge = TRUE} and
+default \code{ewma_halflife = 60} + \code{\link[=fit_afl_total_points_model]{fit_afl_total_points_model()}} +
+\code{\link[=predict_afl_total_points_model]{predict_afl_total_points_model()}}, \code{2024-2026} bias \code{+0.44} pts, RMSE
+\code{27.586} vs \code{28.597}).
+}

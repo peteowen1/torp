@@ -4,13 +4,27 @@
 \alias{add_epv_vars}
 \title{Add Expected Points Value (EPV) Variables}
 \usage{
-add_epv_vars(df, reference_date = Sys.Date())
+add_epv_vars(
+  df,
+  reference_date = Sys.Date(),
+  prior_shift = NULL,
+  train_prior = EP_PRIOR_SHIFT_TRAIN_DEFAULT
+)
 }
 \arguments{
 \item{df}{A dataframe containing play-by-play data.}
 
 \item{reference_date}{Date used for computing game recency weights.
 Defaults to \code{Sys.Date()}. Set explicitly for reproducible historical analysis.}
+
+\item{prior_shift}{Optional causal Bayes prior-shift calibration passed to
+\code{get_epv_preds()}: \code{NULL} (default, legacy bit-identical output),
+\code{TRUE} (computes strictly causal priors from \code{df} via
+\code{\link{compute_ep_causal_priors}}), a length-5 named prior vector, or
+a match-level table from \code{\link{compute_ep_causal_priors}}.}
+
+\item{train_prior}{Named length-5 training-window class prior vector used
+when \code{prior_shift} is active (default \code{EP_PRIOR_SHIFT_TRAIN_DEFAULT}).}
 }
 \value{
 A dataframe with additional EPV-related variables.
