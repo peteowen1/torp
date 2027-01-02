@@ -480,6 +480,7 @@ test_that(".apply_afl_huber_ortho_pipeline handles both normal fit and cold-star
     preds_v, results_df = res_df, xg_df = NULL, teams_df = NULL, min_train_matches = 50L
   ))
   expect_s3_class(res_jt$head, "afl_huber_ortho_head")
+  expect_lte(res_jt$head$logit_scale, 1.00)
   expect_true(all(is.finite(res_jt$preds$pred_win)))
   expect_true(all(is.finite(res_jt$preds$pred_margin)))
   expect_true(all(res_jt$preds$pred_win > 0 & res_jt$preds$pred_win < 1))
