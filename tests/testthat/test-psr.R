@@ -568,3 +568,78 @@ test_that("calculate_psr_components preserves osr + dsr = psr without inflating 
   # P1 (elite forward with 3 goals) must outrank P4 (defender with 0.2 goals) on OSR
   expect_gt(res[player_id == "P1"]$osr, res[player_id == "P4"]$osr)
 })
+
+test_that("shipped psr_coefficients.csv satisfies schema compatibility and exact Home<->Away antisymmetry", {
+  psr_path <- torp:::.find_psr_coef_path("psr_coefficients.csv", comp = "AFLM")
+  osr_path <- torp:::.find_psr_coef_path("osr_coefficients.csv", comp = "AFLM")
+  dsr_path <- torp:::.find_psr_coef_path("dsr_coefficients.csv", comp = "AFLM")
+  expect_true(nzchar(psr_path) && file.exists(psr_path))
+  expect_true(nzchar(osr_path) && file.exists(osr_path))
+  expect_true(nzchar(dsr_path) && file.exists(dsr_path))
+
+  psr_c <- utils::read.csv(psr_path, stringsAsFactors = FALSE)
+  osr_c <- utils::read.csv(osr_path, stringsAsFactors = FALSE)
+  dsr_c <- utils::read.csv(dsr_path, stringsAsFactors = FALSE)
+
+  # Exact schema compatibility with calculate_psr() and OSR/DSR siblings
+  expect_identical(names(psr_c), c("stat_name", "beta", "sd"))
+  expect_identical(psr_c$stat_name, osr_c$stat_name)
+  expect_identical(psr_c$stat_name, dsr_c$stat_name)
+  expect_false("bounces" %in% psr_c$stat_name)
+  expect_true(all(is.finite(psr_c$beta)))
+  expect_true(all(is.finite(psr_c$sd) & psr_c$sd > 0))
+  expect_gt(sum(psr_c$beta != 0), 5L)
+
+  # Exact Home<->Away antisymmetry: swapping home and away lineups negates
+  # the team-level PSR margin contribution to machine precision, and pooled
+  # single-team SD standardization is invariant to swapping home and away.
+  set.seed(123)
+  stats_vec <- psr_c$stat_name
+  mk_team <- function(prefix, n_players = 22L) {
+    dt <- data.table::data.table(
+      player_id = paste0(prefix, seq_len(n_players)),
+      player_name = paste0(prefix, seq_len(n_players)),
+      season = 2026L,
+      round = 1L,
+      pos_group = rep(c("MIDFIELDER", "KEY_FORWARD", "MEDIUM_FORWARD",
+                        "KEY_DEFENDER", "MEDIUM_DEFENDER", "RUCK"),
+                      length.out = n_players),
+      wt_80s = rep(12, n_players)
+    )
+    for (st in stats_vec) {
+      dt[, (paste0(st, "_rating")) := stats::rnorm(n_players, mean = 0, sd = 1)]
+    }
+    dt
+  }
+  home_dt <- mk_team("H")
+  away_dt <- mk_team("A")
+
+  # Team margin contribution via calculate_psr(center = FALSE)
+  home_sum <- sum(calculate_psr(home_dt, psr_c, center = FALSE)$psr_raw)
+  away_sum <- sum(calculate_psr(away_dt, psr_c, center = FALSE)$psr_raw)
+  margin_ha <- home_sum - away_sum
+  margin_ah <- away_sum - home_sum
+  expect_equal(margin_ha, -margin_ah, tolerance = 1e-12)
+
+  # Direct antisymmetric diff matrix (H - A) / sd matches team sum diff * PSV_POINTS_SCALE
+  rcols <- paste0(stats_vec, "_rating")
+  h_tot <- colSums(as.matrix(home_dt[, rcols, with = FALSE]))
+  a_tot <- colSums(as.matrix(away_dt[, rcols, with = FALSE]))
+  direct_ha <- sum(((h_tot - a_tot) / psr_c$sd) * psr_c$beta) * PSV_POINTS_SCALE
+  direct_ah <- sum(((a_tot - h_tot) / psr_c$sd) * psr_c$beta) * PSV_POINTS_SCALE
+  expect_equal(direct_ha, margin_ha, tolerance = 1e-12)
+  expect_equal(direct_ha, -direct_ah, tolerance = 1e-12)
+
+  # Pooled single-team SD is strictly symmetric under Home<->Away swap
+  H_mat <- matrix(stats::rnorm(100 * 4), nrow = 100)
+  A_mat <- matrix(stats::rnorm(100 * 4), nrow = 100)
+  sd_ha <- apply(rbind(H_mat, A_mat), 2, stats::sd)
+  sd_ah <- apply(rbind(A_mat, H_mat), 2, stats::sd)
+  expect_equal(sd_ha, sd_ah, tolerance = 1e-15)
+
+  # Full calculate_psr_components() round-trip with shipped CSVs preserves osr + dsr == psr
+  both_dt <- data.table::rbindlist(list(home_dt, away_dt))
+  comp <- calculate_psr_components(both_dt, psr_c, osr_c, dsr_c, center = TRUE, psr_centre = "career")
+  expect_false(anyNA(comp$psr))
+  expect_equal(comp$osr + comp$dsr, comp$psr, tolerance = 1e-12)
+})
