@@ -201,13 +201,36 @@ safe_release_upload <- function(path, repo, tag, name = basename(path),
   # still about to rename.
   # 3. Only now remove the old asset and any stranded temp copies of it. A
   #    failed delete of the real name stops here: the rename would collide.
+  #    Retry transient failures and verify via uncached GET on error: if
+  #    GitHub deleted the asset on the backend before returning a 5xx/empty
+  #    body (e.g. gh:::gh_error() -> "Can't retrieve empty body"), aborting
+  #    here would strand the release without `name`.
   stale <- .release_tmp_copies(assets, name)
   old <- assets[assets$name == name |
                   (assets$id %in% stale$id & assets$name != tmp_name), , drop = FALSE]
   for (i in seq_len(nrow(old))) {
+    del_id <- trimws(format(old$id[i], scientific = FALSE))
     err <- tryCatch({
-      gh::gh("DELETE /repos/{owner}/{repo}/releases/assets/{id}",
-             owner = r$owner, repo = r$name, id = format(old$id[i], scientific = FALSE))
+      .vb_retry(function() {
+        tryCatch(
+          gh::gh("DELETE /repos/{owner}/{repo}/releases/assets/{id}",
+                 owner = r$owner, repo = r$name, id = del_id),
+          error = function(e) {
+            if (identical(vb_classify_error(e), "absent")) {
+              return(invisible(NULL))
+            }
+            chk <- tryCatch(
+              .gh_uncached("GET /repos/{owner}/{repo}/releases/assets/{id}",
+                           owner = r$owner, repo = r$name, id = del_id),
+              error = function(ce) ce
+            )
+            if (inherits(chk, "error") && identical(vb_classify_error(chk), "absent")) {
+              return(invisible(NULL))
+            }
+            stop(e)
+          }
+        )
+      }, times = 3L, delays = c(5, 10))
       NULL
     }, error = function(e) e)
     if (!is.null(err)) {
@@ -219,11 +242,26 @@ safe_release_upload <- function(path, repo, tag, name = basename(path),
     }
   }
 
-  # 4. Rename into place.
+  # 4. Rename into place. On error, check whether GitHub already renamed the
+  #    asset server-side before returning a transient 5xx/empty body.
+  new_id_str <- trimws(format(new_id, scientific = FALSE))
   tryCatch(
     .vb_retry(function() {
-      gh::gh("PATCH /repos/{owner}/{repo}/releases/assets/{id}",
-             owner = r$owner, repo = r$name, id = format(new_id, scientific = FALSE), name = name)
+      tryCatch(
+        gh::gh("PATCH /repos/{owner}/{repo}/releases/assets/{id}",
+               owner = r$owner, repo = r$name, id = new_id_str, name = name),
+        error = function(e) {
+          chk <- tryCatch(
+            .gh_uncached("GET /repos/{owner}/{repo}/releases/assets/{id}",
+                         owner = r$owner, repo = r$name, id = new_id_str),
+            error = function(ce) NULL
+          )
+          if (!is.null(chk) && identical(chk$name, name)) {
+            return(invisible(chk))
+          }
+          stop(e)
+        }
+      )
     }, times = 3L, delays = c(5, 10)),
     error = function(e) {
       .vb_abort("Rename of {.val {tmp_name}} to {.val {name}} failed after the old asset was deleted; the data is on the release as {.val {tmp_name}}: {conditionMessage(e)}",
