@@ -34,7 +34,10 @@
         st$gh_cache_seen <- c(st$gh_cache_seen, isFALSE(getOption("gh_cache")))
         if (grepl("/releases/assets/", endpoint, fixed = TRUE)) {
           hit <- Filter(function(x) x$id == as.numeric(a$id), st$assets)
-          if (!length(hit)) stop("Not Found (HTTP 404)")
+          if (!length(hit)) {
+            stop(structure(class = c("http_error_404", "error", "condition"),
+                           list(message = "Not Found (HTTP 404)", call = NULL)))
+          }
           return(hit[[1]])
         }
         if ("list" %in% st$fail) stop("HTTP 500 listing")
@@ -48,11 +51,23 @@
       i <- which(ids == as.numeric(a$id))
       if (startsWith(endpoint, "DELETE")) {
         if ("delete" %in% st$fail) stop("HTTP 500 delete")
+        if ("delete_once" %in% st$fail) {
+          st$fail <- setdiff(st$fail, "delete_once")
+          stop("HTTP 502 transient delete")
+        }
+        if ("delete_after_drop" %in% st$fail) {
+          st$assets[[i]] <- NULL
+          stop("Can't retrieve empty body.")
+        }
         st$assets[[i]] <- NULL
         return(invisible(NULL))
       }
       if (startsWith(endpoint, "PATCH")) {
         if ("patch" %in% st$fail) stop("HTTP 500 patch")
+        if ("patch_after_rename" %in% st$fail) {
+          st$assets[[i]]$name <- a$name
+          stop("Can't retrieve empty body.")
+        }
         st$assets[[i]]$name <- a$name
         return(invisible(NULL))
       }
@@ -308,4 +323,34 @@ test_that(".vb_with_fresh_listing turns gh's HTTP cache off and restores it", {
   expect_false(getOption("gh_cache"))
   restore()
   expect_true(getOption("gh_cache"))
+})
+
+test_that("safe_release_upload finishes rename when DELETE removed the asset before erroring", {
+  st <- .fake_release(a.parquet = 5)
+  st$fail <- "delete_after_drop"
+  .mock_release(st)
+  safe_release_upload(.new_file(20), "o/r", "t", name = "a.parquet")
+  expect_equal(st$names(), "a.parquet")
+  expect_equal(st$size_of("a.parquet"), 20)
+})
+
+test_that("safe_release_upload retries a transient DELETE failure and succeeds", {
+  st <- .fake_release(a.parquet = 5)
+  st$fail <- "delete_once"
+  .mock_release(st)
+  expect_warning(
+    safe_release_upload(.new_file(20), "o/r", "t", name = "a.parquet"),
+    "retrying"
+  )
+  expect_equal(st$names(), "a.parquet")
+  expect_equal(st$size_of("a.parquet"), 20)
+})
+
+test_that("safe_release_upload succeeds when PATCH renamed the asset before erroring", {
+  st <- .fake_release(a.parquet = 5)
+  st$fail <- "patch_after_rename"
+  .mock_release(st)
+  safe_release_upload(.new_file(20), "o/r", "t", name = "a.parquet")
+  expect_equal(st$names(), "a.parquet")
+  expect_equal(st$size_of("a.parquet"), 20)
 })
