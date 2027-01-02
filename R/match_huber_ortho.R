@@ -603,7 +603,7 @@ fit_afl_huber_ortho_head <- function(train_df,
                                      lam_m_grid = c(150, 250, 400, 650, 1000, 1600),
                                      lam_h3_grid = c(0.5, 2, 5, 12, 30, 80, 200, 500),
                                      slope_grid = seq(0.6, 2.4, by = 0.2),
-                                     scale_grid = c(0.95, 1.00, 1.05, 1.10),
+                                     scale_grid = c(0.85, 0.90, 0.95, 1.00),
                                      late_rounds = 17:24,
                                      h3_shrink_only = TRUE,
                                      verbose = FALSE) {

@@ -100,6 +100,41 @@ NULL
   )
 }
 
+.joint_resolve_hga_structure <- function(home_team,
+                                         away_team,
+                                         venue_norm = NULL,
+                                         home_interstate = NULL,
+                                         include_venue_travel = TRUE) {
+  n <- length(home_team)
+  if (n == 0L) {
+    return(list(hga_ind = numeric(0L), nonvic_home = numeric(0L)))
+  }
+  if (!isTRUE(include_venue_travel)) {
+    return(list(hga_ind = rep.int(1.0, n), nonvic_home = rep.int(0.0, n)))
+  }
+
+  h_st <- unname(AFL_TEAM_HOME_STATE[home_team])
+  a_st <- unname(AFL_TEAM_HOME_STATE[away_team])
+  hi <- if (!is.null(home_interstate)) {
+    v <- rep_len(as.numeric(home_interstate), n)
+    v[!is.finite(v)] <- 0.0
+    v
+  } else {
+    rep.int(0.0, n)
+  }
+
+  vn <- if (!is.null(venue_norm)) rep_len(as.character(venue_norm), n) else rep.int("", n)
+  is_shared_vic <- !is.na(h_st) & h_st == "VIC" &
+    !is.na(a_st) & a_st == "VIC" &
+    vn %in% c("M.C.G.", "Docklands")
+  is_nonvic_home <- !is.na(h_st) & h_st != "VIC" & hi == 0.0
+
+  list(
+    hga_ind     = ifelse(is_shared_vic, 0.0, 1.0),
+    nonvic_home = ifelse(is_nonvic_home, 1.0, 0.0)
+  )
+}
+
 .joint_compute_target <- function(score_vec, xscore_vec, xscore_weight) {
   w <- min(1.0, max(0.0, as.numeric(xscore_weight)))
   s <- as.numeric(score_vec)
@@ -157,6 +192,8 @@ NULL
       scale_pts            = scale_pts,
       hga_att              = hga0,
       hga_def              = hga0,
+      nonvic_hga_att       = 0.0,
+      nonvic_hga_def       = 0.0,
       interstate_att       = 0.0,
       interstate_def       = 0.0,
       venue_effects        = stats::setNames(numeric(0L), character(0L)),
@@ -229,7 +266,7 @@ NULL
   n_v <- length(venues)
 
   p_base <- 2L * n_t + 3L
-  p_dim <- p_base + if (use_vt) (2L + n_v) else 0L
+  p_dim <- p_base + if (use_vt) (4L + n_v) else 0L
 
   r1 <- seq_len(n_m)
   r2 <- n_m + r1
@@ -237,20 +274,55 @@ NULL
   hga_att_col <- 2L * n_t + 2L
   hga_def_col <- 2L * n_t + 3L
 
+  hga_str <- .joint_resolve_hga_structure(
+    home_team            = home_team,
+    away_team            = away_team,
+    venue_norm           = venue_norm,
+    home_interstate      = home_interstate,
+    include_venue_travel = use_vt
+  )
+  hga_ind <- hga_str$hga_ind
+  nonvic_home <- hga_str$nonvic_home
+
   # Build sparse triplets (2*n_m x p_dim)
-  ii_list <- list(r1, r1, r1, r1, r2, r2, r2, r2)
+  ii_list <- list(r1, r1, r1, r2, r2, r2)
   jj_list <- list(
-    ih, n_t + ia, rep.int(mu_col, n_m), rep.int(hga_att_col, n_m),
-    ia, n_t + ih, rep.int(mu_col, n_m), rep.int(hga_def_col, n_m)
+    ih, n_t + ia, rep.int(mu_col, n_m),
+    ia, n_t + ih, rep.int(mu_col, n_m)
   )
   xx_list <- list(
-    rep.int(1.0, n_m), rep.int(-1.0, n_m), rep.int(1.0, n_m), rep.int(1.0, n_m),
-    rep.int(1.0, n_m), rep.int(-1.0, n_m), rep.int(1.0, n_m), rep.int(-1.0, n_m)
+    rep.int(1.0, n_m), rep.int(-1.0, n_m), rep.int(1.0, n_m),
+    rep.int(1.0, n_m), rep.int(-1.0, n_m), rep.int(1.0, n_m)
   )
 
+  hga_nz <- which(hga_ind != 0.0)
+  if (length(hga_nz) > 0L) {
+    ii_list[[length(ii_list) + 1L]] <- r1[hga_nz]
+    jj_list[[length(jj_list) + 1L]] <- rep.int(hga_att_col, length(hga_nz))
+    xx_list[[length(xx_list) + 1L]] <- hga_ind[hga_nz]
+
+    ii_list[[length(ii_list) + 1L]] <- r2[hga_nz]
+    jj_list[[length(jj_list) + 1L]] <- rep.int(hga_def_col, length(hga_nz))
+    xx_list[[length(xx_list) + 1L]] <- -hga_ind[hga_nz]
+  }
+
   if (use_vt) {
-    ia_col <- p_base + 1L
-    id_col <- p_base + 2L
+    nva_col <- p_base + 1L
+    nvd_col <- p_base + 2L
+    ia_col <- p_base + 3L
+    id_col <- p_base + 4L
+
+    nv_nz <- which(nonvic_home != 0.0)
+    if (length(nv_nz) > 0L) {
+      ii_list[[length(ii_list) + 1L]] <- r1[nv_nz]
+      jj_list[[length(jj_list) + 1L]] <- rep.int(nva_col, length(nv_nz))
+      xx_list[[length(xx_list) + 1L]] <- nonvic_home[nv_nz]
+
+      ii_list[[length(ii_list) + 1L]] <- r2[nv_nz]
+      jj_list[[length(jj_list) + 1L]] <- rep.int(nvd_col, length(nv_nz))
+      xx_list[[length(xx_list) + 1L]] <- -nonvic_home[nv_nz]
+    }
+
     hi_nz <- which(home_interstate != 0.0)
     ai_nz <- which(away_interstate != 0.0)
     if (length(hi_nz) > 0L) {
@@ -274,7 +346,7 @@ NULL
     if (n_v > 0L) {
       v_ok <- which(!is.na(iv))
       if (length(v_ok) > 0L) {
-        v_col <- p_base + 2L + iv[v_ok]
+        v_col <- p_base + 4L + iv[v_ok]
         ii_list[[length(ii_list) + 1L]] <- c(r1[v_ok], r2[v_ok])
         jj_list[[length(jj_list) + 1L]] <- c(v_col, v_col)
         xx_list[[length(xx_list) + 1L]] <- rep.int(1.0, 2L * length(v_ok))
@@ -305,8 +377,10 @@ NULL
   if (use_vt) {
     pen[p_base + 1L] <- as.numeric(lambda_cov)
     pen[p_base + 2L] <- as.numeric(lambda_cov)
+    pen[p_base + 3L] <- as.numeric(lambda_cov)
+    pen[p_base + 4L] <- as.numeric(lambda_cov)
     if (n_v > 0L) {
-      pen[(p_base + 3L):p_dim] <- as.numeric(lambda_venue)
+      pen[(p_base + 5L):p_dim] <- as.numeric(lambda_venue)
     }
   }
 
@@ -314,7 +388,7 @@ NULL
     paste0("off::", teams),
     paste0("def::", teams),
     "mu", "hga_att", "hga_def",
-    if (use_vt) c("interstate_att", "interstate_def", if (n_v > 0L) paste0("venue::", venues))
+    if (use_vt) c("nonvic_hga_att", "nonvic_hga_def", "interstate_att", "interstate_def", if (n_v > 0L) paste0("venue::", venues))
   )
 
   # Optional warm start vector alignment
@@ -462,14 +536,18 @@ NULL
   }
 
   # Venue & interstate parameters (center venues into mu_adj)
+  nonvic_hga_att <- 0.0
+  nonvic_hga_def <- 0.0
   inter_att <- 0.0
   inter_def <- 0.0
   venue_effects <- stats::setNames(numeric(0L), character(0L))
   if (use_vt) {
-    inter_att <- as.numeric(theta[p_base + 1L])
-    inter_def <- as.numeric(theta[p_base + 2L])
+    nonvic_hga_att <- as.numeric(theta[p_base + 1L])
+    nonvic_hga_def <- as.numeric(theta[p_base + 2L])
+    inter_att <- as.numeric(theta[p_base + 3L])
+    inter_def <- as.numeric(theta[p_base + 4L])
     if (n_v > 0L) {
-      v_raw <- theta[(p_base + 3L):p_dim]
+      v_raw <- theta[(p_base + 5L):p_dim]
       v_mean <- mean(v_raw)
       mu_adj <- mu_adj + v_mean
       venue_effects <- stats::setNames(as.numeric(v_raw - v_mean), venues)
@@ -524,6 +602,8 @@ NULL
       scale_pts            = as.numeric(scale_pts),
       hga_att              = as.numeric(theta[hga_att_col]),
       hga_def              = as.numeric(theta[hga_def_col]),
+      nonvic_hga_att       = nonvic_hga_att,
+      nonvic_hga_def       = nonvic_hga_def,
       interstate_att       = inter_att,
       interstate_def       = inter_def,
       venue_effects        = venue_effects,
@@ -764,9 +844,21 @@ fit_afl_joint_team_strength <- function(matches,
     ai_use <- ai
   }
 
-  eta_h <- fit$mu + oh_link - da_link + fit$hga_att +
+  hga_str <- .joint_resolve_hga_structure(
+    home_team            = ht,
+    away_team            = at,
+    venue_norm           = v_norm,
+    home_interstate      = hi_use,
+    include_venue_travel = isTRUE(fit$include_venue_travel)
+  )
+  nv_att <- if (!is.null(fit$nonvic_hga_att) && is.finite(fit$nonvic_hga_att)) fit$nonvic_hga_att else 0.0
+  nv_def <- if (!is.null(fit$nonvic_hga_def) && is.finite(fit$nonvic_hga_def)) fit$nonvic_hga_def else 0.0
+
+  eta_h <- fit$mu + oh_link - da_link +
+    hga_str$hga_ind * fit$hga_att + hga_str$nonvic_home * nv_att +
     fit$interstate_att * hi_use + fit$interstate_def * ai_use + ve
-  eta_a <- fit$mu + oa_link - dh_link - fit$hga_def +
+  eta_a <- fit$mu + oa_link - dh_link -
+    hga_str$hga_ind * fit$hga_def - hga_str$nonvic_home * nv_def +
     fit$interstate_att * ai_use + fit$interstate_def * hi_use + ve
 
   if (identical(fit$family, "poisson")) {

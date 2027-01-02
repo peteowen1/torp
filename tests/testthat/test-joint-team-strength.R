@@ -354,4 +354,52 @@ test_that("real-data 2021-2026 AFL smoke test runs in < 3s and rates all 18 club
   expect_equal(nrow(fit26$ratings), 18L)
   expect_equal(mean(fit26$ratings$off), 0.0, tolerance = 1e-10)
   expect_equal(mean(fit26$ratings$def), 0.0, tolerance = 1e-10)
+  expect_true(is.finite(fit26$nonvic_hga_att))
+  expect_true(is.finite(fit26$nonvic_hga_def))
+})
+
+test_that("shared Melbourne Vic-v-Vic derbies carry zero HGA and non-VIC home learns fortress covariates", {
+  # Resolve structure helper directly
+  hga_s <- torp:::.joint_resolve_hga_structure(
+    home_team       = c("Carlton Blues", "Carlton Blues", "Geelong Cats", "West Coast Eagles", "West Coast Eagles"),
+    away_team       = c("Collingwood Magpies", "Brisbane Lions", "Carlton Blues", "Carlton Blues", "Carlton Blues"),
+    venue_norm      = c("M.C.G.", "M.C.G.", "Kardinia Park", "Perth Stadium", "M.C.G."),
+    home_interstate = c(0, 0, 0, 0, 1),
+    include_venue_travel = TRUE
+  )
+  # Carlton vs Collingwood at MCG: shared Vic derby -> hga_ind=0, nonvic_home=0
+  # Carlton vs Brisbane at MCG: Vic hosts Interstate -> hga_ind=1, nonvic_home=0
+  # Geelong vs Carlton at Kardinia Park: non-shared Vic fortress -> hga_ind=1, nonvic_home=0
+  # West Coast vs Carlton at Perth Stadium: non-VIC fortress -> hga_ind=1, nonvic_home=1
+  # West Coast vs Carlton at MCG (home_interstate=1): neutral/away -> hga_ind=1, nonvic_home=0
+  expect_equal(hga_s$hga_ind,     c(0, 1, 1, 1, 1))
+  expect_equal(hga_s$nonvic_home, c(0, 0, 0, 1, 0))
+
+  # With include_venue_travel = FALSE, legacy flat HGA applies
+  hga_off <- torp:::.joint_resolve_hga_structure(
+    home_team = c("Carlton Blues", "West Coast Eagles"),
+    away_team = c("Collingwood Magpies", "Carlton Blues"),
+    venue_norm = c("M.C.G.", "Perth Stadium"),
+    home_interstate = c(0, 0),
+    include_venue_travel = FALSE
+  )
+  expect_equal(hga_off$hga_ind,     c(1, 1))
+  expect_equal(hga_off$nonvic_home, c(0, 0))
+
+  # Equal-strength Vic teams playing at MCG/Docklands must have exact 0 predicted margin
+  df <- .make_synthetic_joint_league(n_rounds = 12L, seed = 2027L)
+  fit <- fit_afl_joint_team_strength(df, family = "poisson", xscore_weight = 1.0)
+  fit_eq <- fit
+  fit_eq$off[] <- 0.0
+  fit_eq$def[] <- 0.0
+  pr_derby <- predict_afl_joint_match(
+    fit_eq,
+    home_team = c("Carlton Blues", "Collingwood Magpies"),
+    away_team = c("Collingwood Magpies", "Carlton Blues"),
+    venue     = c("MCG", "Marvel Stadium"),
+    home_interstate = c(0, 0),
+    away_interstate = c(0, 0)
+  )
+  expect_equal(pr_derby$joint_pred_margin, c(0.0, 0.0), tolerance = 1e-10)
+  expect_true(all(c("nonvic_hga_att", "nonvic_hga_def") %in% names(fit$theta_raw)))
 })
