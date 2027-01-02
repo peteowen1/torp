@@ -460,4 +460,27 @@ test_that(".apply_afl_huber_ortho_pipeline handles both normal fit and cold-star
     abs(res_ok$preds$pred_win - 0.5) > 0.02 &
     sign(res_ok$preds$pred_margin) != sign(res_ok$preds$pred_win - 0.5)
   expect_false(any(dis))
+
+  # Production default MATCH_USE_JOINT_RIDGE = TRUE runs end-to-end with results + venue + xScore
+  expect_true(isTRUE(torp:::MATCH_USE_JOINT_RIDGE))
+  res_df <- data.frame(
+    match_id       = preds$match_id,
+    utc_start_time = paste0(preds$season, "-", sprintf("%02d", pmin(12L, 3L + (preds$round %% 6L))), "-15T09:00:00Z"),
+    home_team_name = preds$home_team,
+    away_team_name = preds$away_team,
+    venue_name     = rep(c("M.C.G.", "Adelaide Oval", "Perth Stadium", "Gabba"), length.out = nrow(preds)),
+    home_score     = pmax(30, round(85 + preds$margin / 2)),
+    away_score     = pmax(30, round(85 - preds$margin / 2)),
+    stringsAsFactors = FALSE
+  )
+  preds_v <- preds
+  preds_v$utc_start_time <- res_df$utc_start_time
+  preds_v$venue <- res_df$venue_name
+  res_jt <- suppressMessages(torp:::.apply_afl_huber_ortho_pipeline(
+    preds_v, results_df = res_df, xg_df = NULL, teams_df = NULL, min_train_matches = 50L
+  ))
+  expect_s3_class(res_jt$head, "afl_huber_ortho_head")
+  expect_true(all(is.finite(res_jt$preds$pred_win)))
+  expect_true(all(is.finite(res_jt$preds$pred_margin)))
+  expect_true(all(res_jt$preds$pred_win > 0 & res_jt$preds$pred_win < 1))
 })

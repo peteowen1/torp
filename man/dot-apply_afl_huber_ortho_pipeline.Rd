@@ -11,7 +11,8 @@
   teams_df = NULL,
   oof_win_map = NULL,
   reconcile_sign = TRUE,
-  min_train_matches = 100L
+  min_train_matches = 100L,
+  use_joint_ridge = MATCH_USE_JOINT_RIDGE
 )
 }
 \arguments{
@@ -30,6 +31,10 @@ from season-grouped \code{.oof_predict_gam()} on \code{afl_win_mdl}.}
 
 \item{min_train_matches}{Minimum completed matches required to fit the head
 (default \code{100L}; below this, returns base predictions unchanged).}
+
+\item{use_joint_ridge}{Passed to \code{\link[=build_afl_huber_ortho_features]{build_afl_huber_ortho_features()}} (default
+\code{MATCH_USE_JOINT_RIDGE = TRUE}, upgrading the margin-only Ridge component
+to the OOS-validated Joint Off/Def + Interstate/Venue Ridge).}
 }
 \value{
 A list with \code{preds} (updated \code{all_preds}) and \code{head} (fitted

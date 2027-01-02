@@ -279,5 +279,16 @@ Strictly expanding OOS (2025-2026, 708k rows): log loss 0.43728 -> 0.37397
 \code{data-raw/03-ratings/promote_rating_vintage.R} (PROMOTE_FROM=v19,
 PROMOTE_TO=v20) and move the manifest to canonical v20 BEFORE this reaches
 main.
+
+v21 (2027-01-02): Player EPV / Net Points Penalisation Fairness (#386).
+Enables \code{NP_50M_ATTACK_POOL = TRUE} (smooth zero-cliff
+\code{score_50m_penalty_prob()} 50m-march credit routing into
+\code{attack_pool}, lifting YoY Net Points stability 0.6297 -> 0.6317) and
+\code{NP_FA_POOL_SHARE = 0.50} (box-score \code{frees_against} + TOG
+conceding-side blame routing on unnamed free kicks, exact < 1e-12
+conservation, cutting |FF/FA| ratio 4.04x -> 1.08x across 2021-2026).
+Preserve v20 with \code{data-raw/03-ratings/promote_rating_vintage.R}
+(PROMOTE_FROM=v20, PROMOTE_TO=v21) and move the manifest to canonical v21
+BEFORE this reaches main.
 }
 \keyword{internal}

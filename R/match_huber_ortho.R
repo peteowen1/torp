@@ -901,6 +901,9 @@ predict_afl_huber_ortho_head <- function(object, newdata, reconcile_sign = FALSE
 #' @param reconcile_sign Passed to [predict_afl_huber_ortho_head()] (default `TRUE`).
 #' @param min_train_matches Minimum completed matches required to fit the head
 #'   (default `100L`; below this, returns base predictions unchanged).
+#' @param use_joint_ridge Passed to [build_afl_huber_ortho_features()] (default
+#'   `MATCH_USE_JOINT_RIDGE = TRUE`, upgrading the margin-only Ridge component
+#'   to the OOS-validated Joint Off/Def + Interstate/Venue Ridge).
 #' @return A list with `preds` (updated `all_preds`) and `head` (fitted
 #'   `"afl_huber_ortho_head"` or `NULL` on fallback).
 #' @keywords internal
@@ -910,16 +913,18 @@ predict_afl_huber_ortho_head <- function(object, newdata, reconcile_sign = FALSE
                                             teams_df = NULL,
                                             oof_win_map = NULL,
                                             reconcile_sign = TRUE,
-                                            min_train_matches = 100L) {
+                                            min_train_matches = 100L,
+                                            use_joint_ridge = MATCH_USE_JOINT_RIDGE) {
   if (is.null(all_preds) || nrow(all_preds) == 0L) {
     return(list(preds = all_preds, head = NULL))
   }
 
   feat_dt <- build_afl_huber_ortho_features(
-    preds_df   = all_preds,
-    results_df = results_df,
-    xg_df      = xg_df,
-    teams_df   = teams_df
+    preds_df        = all_preds,
+    results_df      = results_df,
+    xg_df           = xg_df,
+    teams_df        = teams_df,
+    use_joint_ridge = use_joint_ridge
   )
 
   # Build training frame from completed matches using OOF win probabilities when available
