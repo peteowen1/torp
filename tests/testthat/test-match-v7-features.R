@@ -124,3 +124,45 @@ test_that("add_afl_sportweather_features shields Marvel Stadium / Docklands when
   # Canberra Manuka Oval (577m) has higher aerodynamic carry than sea-level MCG
   expect_gt(out$carry_index[3], out$carry_index[1] + 0.05)
 })
+
+test_that(".fetch_forecast_weather delegates to sportweather::sw_fetch_hourly with shared cache and fallback coords", {
+  skip_if_not_installed("sportweather")
+
+  fixtures <- tibble::tibble(
+    match_id = c("M1", "M2"),
+    venue_name = c("M.C.G.", "Marvel Stadium"),
+    utc_start_time = c("2027-03-20T08:00", "2027-03-20T08:00")
+  )
+  # Deliberately omit Marvel Stadium from all_grounds so sportweather::sw_lookup_venue fills it
+  grounds <- tibble::tibble(
+    venue = "M.C.G.",
+    Latitude = -37.8199,
+    Longitude = 144.9834
+  )
+
+  seen_cache_dirs <- character()
+  testthat::local_mocked_bindings(
+    sw_fetch_hourly = function(lat, lon, start_date, end_date, mode, cache_dir, ...) {
+      seen_cache_dirs <<- c(seen_cache_dirs, as.character(cache_dir))
+      tibble::tibble(
+        time = as.POSIXct(c("2027-03-20 08:00:00", "2027-03-20 09:00:00", "2027-03-20 10:00:00"), tz = "UTC"),
+        temp_c = c(20, 19, 18),
+        rain_mm = c(0.5, 1.0, 0.5),
+        wind_kmh = c(12, 15, 18),
+        humidity = c(60, 65, 70)
+      )
+    },
+    .package = "sportweather"
+  )
+
+  res <- torp:::.fetch_forecast_weather(fixtures, grounds)
+  expect_equal(nrow(res), 2L)
+  expect_setequal(res$match_id, c("M1", "M2"))
+  expect_equal(res$temp_avg[res$match_id == "M1"], 19.0)
+  expect_equal(res$precipitation_total[res$match_id == "M1"], 2.0)
+  expect_equal(res$wind_avg[res$match_id == "M1"], 15.0)
+  expect_equal(res$humidity_avg[res$match_id == "M1"], 65.0)
+  expect_false(res$is_roof[res$match_id == "M1"])
+  expect_true(res$is_roof[res$match_id == "M2"])
+  expect_true(all(nzchar(seen_cache_dirs)))
+})
